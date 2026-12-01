@@ -24,9 +24,11 @@ async def async_setup_entry(
 
 
 class ValveRequestedSensor(ZoneEntity, BinarySensorEntity):
-    """On when the controller wants the valve open. In observe mode nothing acts on it."""
+    """On when the controller wants the valve open. In observe mode nothing acts on it.
 
-    _attr_device_class = BinarySensorDeviceClass.OPENING
+    It has no device class: with the opening class, Home Assistant lists it among doors and
+    windows under Security. Its states are still shown as open and closed.
+    """
 
     def __init__(self, coordinator: ZoneCoordinator) -> None:
         super().__init__(coordinator, "valve_requested")

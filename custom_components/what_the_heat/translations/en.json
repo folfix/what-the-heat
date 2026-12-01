@@ -78,7 +78,7 @@
   },
   "entity": {
     "binary_sensor": {
-      "valve_requested": { "name": "Valve requested" },
+      "valve_requested": { "name": "Valve requested", "state": { "on": "Open", "off": "Closed" } },
       "problem": { "name": "Problem" }
     },
     "button": {

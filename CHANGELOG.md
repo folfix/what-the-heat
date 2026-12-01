@@ -2,6 +2,10 @@
 
 Each version is also a GitHub release with the same notes, which Home Assistant shows when it offers the update.
 
+## 0.11.1
+
+- **Valve requested** is no longer listed under Security on Home Assistant's area pages, next to doors and windows. It still shows Open and Closed.
+
 ## 0.11.0
 
 - A room follows its thermostat when the thermostat's entity ID is renamed in Home Assistant. Before, the room lost its thermostat, and the only way back was to delete the room and add it again. The room keeps everything it has learned.

@@ -244,6 +244,8 @@ async def test_observe_mode_writes_nothing(hass: HomeAssistant, hass_storage, se
     assert hass.states.get(MODE).state == "observe"
     assert float(hass.states.get(DUTY).state) > 0
     assert hass.states.get(VALVE).state == "on"
+    # No device class, so that the area page does not list it under Security.
+    assert "device_class" not in hass.states.get(VALVE).attributes
     assert hass.states.get(WRITES).state == "0"
     assert set_temperature_calls == []
     assert set_hvac_mode_calls == []
