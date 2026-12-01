@@ -15,6 +15,7 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import ATTR_TEMPERATURE
 from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
 
 from .const import (
@@ -47,6 +48,7 @@ class GlobalSettings:
     """
 
     def __init__(self, hass: HomeAssistant) -> None:
+        self._hass = hass
         self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, f"{DOMAIN}.settings")
         self.water_temperature = DEFAULT_WATER_TEMPERATURE
         self.outdoor_entity: str | None = None
@@ -69,9 +71,23 @@ class GlobalSettings:
         self.pv_entity = options.get(CONF_PV_ENTITY) or None
         self.report_entities = list(options.get(CONF_REPORT_ENTITIES) or [])
         if self.pv_entity != self._sun_entity:
-            # Another installation has its own full sun.
-            self._sun = SunSignal()
+            # Another installation has its own full sun. A saved sensor that no longer exists was
+            # renamed while this version was not running, so it keeps its full sun too.
+            if self.pv_entity is None or not self._gone(self._sun_entity):
+                self._sun = SunSignal()
             self._sun_entity = self.pv_entity
+
+    def entity_renamed(self, old: str, new: str) -> None:
+        """Keep the full sun of a PV sensor whose entity ID is being renamed."""
+        if self._sun_entity == old:
+            self._sun_entity = new
+
+    def _gone(self, entity_id: str | None) -> bool:
+        return (
+            entity_id is not None
+            and er.async_get(self._hass).async_get(entity_id) is None
+            and self._hass.states.get(entity_id) is None
+        )
 
     async def async_set_water_temperature(self, value: float) -> None:
         """Change and save the water temperature."""
@@ -104,6 +120,12 @@ class GlobalSettings:
 
     def _stored(self) -> dict[str, Any]:
         return {CONF_WATER_TEMPERATURE: self.water_temperature, CONF_PV_ENTITY: self._sun_entity, "sun": self._sun.snapshot()}
+
+
+def settings_entity_renamed(hass: HomeAssistant, old: str, new: str) -> None:
+    """Tell the loaded settings that one of their sensors gets a new entity ID."""
+    if (settings := hass.data.get(_SETTINGS)) is not None:
+        settings.entity_renamed(old, new)
 
 
 def _settings_entry(hass: HomeAssistant) -> ConfigEntry | None:

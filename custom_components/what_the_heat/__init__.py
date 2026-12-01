@@ -18,9 +18,11 @@ if TYPE_CHECKING:
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up one room, or the shared settings."""
+    from .follow import async_follow_renames  # noqa: PLC0415
     from .settings import async_apply_settings, async_get_settings  # noqa: PLC0415
 
     entry.async_on_unload(entry.add_update_listener(_async_options_changed))
+    entry.async_on_unload(async_follow_renames(hass, entry))
     if is_settings_entry(entry):
         await async_apply_settings(hass, entry.options)
         return True

@@ -2,6 +2,12 @@
 
 Each version is also a GitHub release with the same notes, which Home Assistant shows when it offers the update.
 
+## 0.11.0
+
+- A room follows its thermostat when the thermostat's entity ID is renamed in Home Assistant. Before, the room lost its thermostat, and the only way back was to delete the room and add it again. The room keeps everything it has learned.
+- The Shared settings follow renamed outdoor, PV and report sensors in the same way.
+- A renamed PV sensor keeps the full sun learned so far, also when it was renamed before this version.
+
 ## 0.10.0
 
 - The full report shows how learning developed: every daily row keeps what the room had learned at the end of the day, such as the integral, the demand, the sunny days, the solar profile and the outdoor weight.

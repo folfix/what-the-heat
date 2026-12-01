@@ -466,6 +466,86 @@ async def test_a_shared_sensor_can_be_removed(hass: HomeAssistant) -> None:
     assert hass.states.get(SUN).state == "unknown"
 
 
+def register(hass: HomeAssistant, *entity_ids: str) -> er.EntityRegistry:
+    """Put entities in the entity registry, so that their entity IDs can be renamed."""
+    registry = er.async_get(hass)
+    for entity_id in entity_ids:
+        domain, object_id = entity_id.split(".")
+        registry.async_get_or_create(domain, "test", object_id, suggested_object_id=object_id)
+    return registry
+
+
+async def test_a_room_follows_its_renamed_thermostat(hass: HomeAssistant, hass_storage, set_temperature_calls) -> None:
+    registry = register(hass, THERMOSTAT)
+    entry = await add_stored_room(hass, hass_storage, mode="active", target=21.0, integral=42.0)
+    renamed = "climate.office_thermostat"
+    registry.async_update_entity(THERMOSTAT, new_entity_id=renamed)
+    hass.states.async_remove(THERMOSTAT)
+    set_thermostat(hass, temperature=20.0, setpoint=15.0, entity_id=renamed)
+    await hass.async_block_till_done()
+    assert (entry.data[CONF_THERMOSTAT], entry.unique_id) == (renamed, renamed)
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.runtime_data.runner.snapshot()["integral"] >= 41.0
+    await tick(hass, entry)
+    assert set_temperature_calls[-1].data == {"entity_id": renamed, "temperature": 24.0}
+
+
+async def test_the_shared_settings_follow_renamed_sensors(hass: HomeAssistant) -> None:
+    registry = register(hass, OUTDOOR, PV, "sensor.extra")
+    settings = await add_settings(
+        hass, **{CONF_OUTDOOR_ENTITY: OUTDOOR, CONF_PV_ENTITY: PV, CONF_REPORT_ENTITIES: ["sensor.extra", "sensor.other"]}
+    )
+    for old, new in ((OUTDOOR, "sensor.outside"), (PV, "sensor.solar"), ("sensor.extra", "sensor.window")):
+        registry.async_update_entity(old, new_entity_id=new)
+        await hass.async_block_till_done()
+    assert dict(settings.options) == {
+        CONF_OUTDOOR_ENTITY: "sensor.outside",
+        CONF_PV_ENTITY: "sensor.solar",
+        CONF_REPORT_ENTITIES: ["sensor.window", "sensor.other"],
+    }
+
+
+async def full_sun_of_3600_w(hass: HomeAssistant, hass_storage, saved: str = PV) -> tuple[MockConfigEntry, MockConfigEntry]:
+    """A PV sensor at 1800 W, with 3600 W learned as full sun, so the share is 50 %."""
+    key = f"{DOMAIN}.settings"
+    hass_storage[key] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": key,
+        "data": {CONF_PV_ENTITY: saved, "sun": {"reference_w": 3600.0, "updated_s": None}},
+    }
+    hass.states.async_set(PV, "1800", {"unit_of_measurement": "W", "device_class": "power"})
+    settings = await add_settings(hass, **{CONF_PV_ENTITY: PV})
+    set_thermostat(hass)
+    room = await add_room(hass)
+    assert hass.states.get(SUN).attributes["sun_pct"] == pytest.approx(50.0, abs=0.1)
+    return settings, room
+
+
+async def test_a_renamed_pv_sensor_keeps_its_full_sun(hass: HomeAssistant, hass_storage) -> None:
+    registry = register(hass, PV)
+    _, room = await full_sun_of_3600_w(hass, hass_storage)
+    registry.async_update_entity(PV, new_entity_id="sensor.solar")
+    hass.states.async_remove(PV)
+    hass.states.async_set("sensor.solar", "1800", {"unit_of_measurement": "W", "device_class": "power"})
+    await hass.async_block_till_done()
+    await tick(hass, room)
+    assert hass.states.get(SUN).attributes["sun_pct"] == pytest.approx(50.0, abs=0.1)
+
+
+async def test_a_pv_sensor_renamed_before_this_version_keeps_its_full_sun(hass: HomeAssistant, hass_storage) -> None:
+    # The saved sensor no longer exists, so the PV sensor in the settings is the same one renamed.
+    await full_sun_of_3600_w(hass, hass_storage, saved="sensor.old_pv_name")
+
+
+async def test_another_pv_sensor_learns_its_own_full_sun(hass: HomeAssistant, hass_storage) -> None:
+    settings, room = await full_sun_of_3600_w(hass, hass_storage)
+    hass.states.async_set("sensor.solar", "1800", {"unit_of_measurement": "W", "device_class": "power"})
+    await change_settings(hass, settings, **{CONF_PV_ENTITY: "sensor.solar"})
+    await tick(hass, room)
+    assert hass.states.get(SUN).attributes["sun_pct"] == 100.0
+
+
 async def test_without_the_shared_settings_rooms_use_no_sensors(hass: HomeAssistant) -> None:
     set_thermostat(hass)
     hass.states.async_set(PV, "4000", {"unit_of_measurement": "W", "device_class": "power"})
