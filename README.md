@@ -100,7 +100,7 @@ Prediction from the weather forecast and the rest of per-room learning, such as 
 
 ### Where to see it
 
-- **Sidebar:** the **What the Heat** page shows the heat source, then each circuit with its rooms as tiles, where you can change each room's target and see what each room has learned. Rooms on no circuit come last, with the water temperature setting.
+- **Sidebar:** the **What the Heat** page shows the heat source, then each circuit with its rooms as tiles, from the lowest floor up, where you can change each room's target and see what each room has learned. Rooms on no circuit come last, with the water temperature setting.
 - **Dashboards:** each room has a thermostat entity for a regular tile or thermostat card, along with separate sensors.
 - **Full report:** the **Download full report** button at the bottom of the **What the Heat** page saves one JSON file with the last 7 days of all rooms: the recorded history of the thermostats, the outdoor and PV sensors, the circuits, the buffer, the fireplace and the heat pump, and the integration's own entities, everything each room has learned, the daily rows with what each room had learned at the end of each day, and the shared settings. Any other entities chosen under **Other entities in the full report** in the Shared settings, such as window sensors or a computer's power, go in too. It holds your entity names and room titles, so keep it private.
 - **Diagnostics:** the file you can download on a room's device page contains its settings, what it has learned and one row per day.

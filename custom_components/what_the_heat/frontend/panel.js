@@ -198,7 +198,9 @@
         .map(([id, entities]) => {
           const device = (this._hass.devices || {})[id] || {};
           const area = (this._hass.areas || {})[device.area_id];
-          return { id, entities, name: device.name_by_user || device.name || id, area: area ? area.name : "" };
+          const floor = area && area.floor_id ? (this._hass.floors || {})[area.floor_id] : undefined;
+          const level = floor && floor.level != null ? floor.level : null;
+          return { id, entities, name: device.name_by_user || device.name || id, area: area ? area.name : "", level };
         })
         .sort((a, b) => a.name.localeCompare(b.name));
     }
@@ -303,9 +305,23 @@
     }
 
     // Each circuit with its rooms, then the rooms on no circuit.
+    // Circuits go from the lowest floor up, by the floors of their rooms, as in the boiler room.
+    // Those whose rooms have no floor level come last, by name.
+    _byFloor(rooms, circuits) {
+      const lowest = (circuit) => {
+        const ids = this._placed([circuit]);
+        const levels = rooms.filter((room) => ids.has(room.id) && room.level !== null).map((room) => room.level);
+        return levels.length ? Math.min(...levels) : Infinity;
+      };
+      return circuits
+        .map((circuit) => ({ circuit, level: lowest(circuit) }))
+        .sort((a, b) => (a.level === b.level ? a.circuit.name.localeCompare(b.circuit.name) : a.level - b.level))
+        .map((item) => item.circuit);
+    }
+
     _groups(rooms, circuits) {
       const placed = new Set();
-      const sections = circuits.map((circuit) => {
+      const sections = this._byFloor(rooms, circuits).map((circuit) => {
         const ids = this._placed([circuit]);
         const members = rooms.filter((room) => ids.has(room.id));
         members.forEach((room) => placed.add(room.id));

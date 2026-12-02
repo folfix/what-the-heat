@@ -2,6 +2,10 @@
 
 Each version is also a GitHub release with the same notes, which Home Assistant shows when it offers the update.
 
+## 0.14.2
+
+- The **What the Heat** page lists the circuits from the lowest floor up, by the floors of their rooms, so basement, ground floor, first floor. Before, they were in alphabetical order.
+
 ## 0.14.1
 
 - After the heat pump is switched to heat mode, its water temperature is set within about 10 seconds instead of a minute. Until then it keeps its own last heat mode temperature, which may be higher than the highest allowed one.
