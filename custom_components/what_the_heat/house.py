@@ -23,8 +23,9 @@ from homeassistant.components.climate import (
 )
 from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
 from homeassistant.const import ATTR_ENTITY_ID, ATTR_TEMPERATURE, STATE_ON
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
@@ -48,6 +49,9 @@ if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
 
 LOGGER = logging.getLogger(__package__)
+# The water temperature can be set only once the heat pump reports heat mode, which keeps
+# its own last temperature until then, so it is read again this soon after switching.
+MODE_FOLLOW_UP_S = 10.0
 
 
 @dataclass(frozen=True)
@@ -94,6 +98,7 @@ class HouseCoordinator(DataUpdateCoordinator[HouseData]):
         self.runner: HeatSourceRunner
         self._last_save_s = dt_util.utcnow().timestamp()
         self._notified = False
+        self._follow_up: CALLBACK_TYPE | None = None
 
     @property
     def has_heat_pump(self) -> bool:
@@ -162,11 +167,25 @@ class HouseCoordinator(DataUpdateCoordinator[HouseData]):
             )
             for command in step.commands:
                 await self._async_execute(command)
+            control = self.runner.config.control_mode
+            if any(command.kind is HeatSourceCommandKind.SET_MODE and command.mode == control for command in step.commands):
+                self._schedule_follow_up()
             self._update_notification(NOT_FOLLOWING in step.problems)
             if now_s - self._last_save_s >= SAVE_INTERVAL_S:
                 self._last_save_s = now_s
                 self._store.async_delay_save(self.snapshot, 1)
         return HouseData(step, reading, fire, jacket, fire_pump, buffer_top, hot_water)
+
+    def _schedule_follow_up(self) -> None:
+        if self._follow_up is not None:
+            self._follow_up()
+
+        @callback
+        def _follow_up(_now: Any) -> None:
+            self._follow_up = None
+            self.hass.async_create_task(self.async_refresh())
+
+        self._follow_up = async_call_later(self.hass, MODE_FOLLOW_UP_S, _follow_up)
 
     async def _async_execute(self, command: HeatSourceCommand) -> None:
         entity_id = self.settings.heat_pump_entity
@@ -207,6 +226,9 @@ class HouseCoordinator(DataUpdateCoordinator[HouseData]):
 
     async def async_release(self) -> None:
         """Stop controlling the heat pump and give it back its own mode, usually its weather curve."""
+        if self._follow_up is not None:
+            self._follow_up()
+            self._follow_up = None
         await self._store.async_save(self.snapshot())
         self.settings.fire.update(dt_util.utcnow().timestamp(), None, None)
         persistent_notification.async_dismiss(self.hass, f"{DOMAIN}_heat_source")

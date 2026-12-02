@@ -2,6 +2,10 @@
 
 Each version is also a GitHub release with the same notes, which Home Assistant shows when it offers the update.
 
+## 0.14.1
+
+- After the heat pump is switched to heat mode, its water temperature is set within about 10 seconds instead of a minute. Until then it keeps its own last heat mode temperature, which may be higher than the highest allowed one.
+
 ## 0.14.0
 
 - **Presets open and close the valve.** On a thermostat with presets, such as the Meross MTS200, the valve opens with the comfort preset and closes with the sleep preset, whose temperatures are kept at the target plus and minus 3 °C. Adding a room asks for them and finds them by itself on a Meross thermostat; for a room added before, set them with **Configure**.

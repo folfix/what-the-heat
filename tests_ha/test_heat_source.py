@@ -436,3 +436,23 @@ async def test_the_control_switch_hands_everything_back_once_and_then_leaves_it_
     await tick(hass, settings)
     assert len(climate_calls["temperature"]) > counts[0]
     assert switch_calls["on"][-1].data == {"entity_id": circuit_switch}
+
+
+async def test_the_water_temperature_follows_the_mode_switch_within_seconds(hass: HomeAssistant, climate_calls, freezer) -> None:
+    from datetime import timedelta  # noqa: PLC0415
+
+    from pytest_homeassistant_custom_component.common import async_fire_time_changed  # noqa: PLC0415
+
+    set_valve(hass)
+    set_heat_pump(hass, "auto")
+    settings = await add_settings(hass, **{CONF_HEAT_PUMP_ENTITY: HEAT_PUMP})
+    await add_circuit(hass, [])
+    await tick(hass, settings)
+    assert climate_calls["mode"][-1].data["hvac_mode"] == "heat"
+    assert climate_calls["temperature"] == []
+    # The heat pump comes up in heat mode with its own old temperature.
+    set_heat_pump(hass, "heat", 45)
+    freezer.tick(timedelta(seconds=11))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert climate_calls["temperature"][-1].data["temperature"] == 35.0
