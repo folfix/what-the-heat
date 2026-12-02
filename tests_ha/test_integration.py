@@ -993,13 +993,13 @@ async def test_the_full_report_holds_the_history_and_what_was_learned(
     assert room["runner"]["mode"] == "active"
     assert "sun_profile" in room["learned"]
     history = report["history"]
-    assert history[THERMOSTAT][-1][1:] == ["heat", 20.6, 24.0, "heating"]
+    assert history[THERMOSTAT][-1][1:] == ["heat", 20.6, 24.0, "heating", None]
     assert history[OUTDOOR][-1][1] == -3.0
     assert history[PV][-1][1] == 1500.0
     assert DUTY in history
     assert history[WINDOW][-1][1] == "on"
     columns = report["report"]["history_columns"]
-    assert columns[THERMOSTAT] == ["time", "state", "current_temperature", "temperature", "hvac_action"]
+    assert columns[THERMOSTAT] == ["time", "state", "current_temperature", "temperature", "hvac_action", "preset_mode"]
     assert columns[SUN] == ["time", "state", "sun_pct"]
     assert len(history[SUN][-1]) == 3
     assert room["today"]["learning"]["sunny_days"] == 0

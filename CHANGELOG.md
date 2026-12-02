@@ -2,6 +2,11 @@
 
 Each version is also a GitHub release with the same notes, which Home Assistant shows when it offers the update.
 
+## 0.15.1
+
+- The full report also holds the thermostats' presets and preset temperatures, each room's target and requested valve, how much of the planned heat each open minute delivered, whether each circuit wanted to run, and the control switch.
+- The **Duty** sensor shows that share of the planned heat as its `credit` attribute, and a circuit's **Status** whether it wants to run.
+
 ## 0.15.0
 
 - **Open time counts by the heat it delivers.** A room on a circuit weighs each open minute by the water arriving now: cooler water after the circuit starts, while hot water is heated or during a defrost keeps its valve open longer, and warmer water closes it sooner, never before 5 minutes. What does not fit in the 30 minute cycle moves to the next one, so the learning no longer has to make up for it.

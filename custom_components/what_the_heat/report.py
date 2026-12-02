@@ -26,6 +26,7 @@ from homeassistant.util import dt as dt_util
 from .const import (
     CIRCUIT_ENTITY_KEYS,
     CONF_THERMOSTAT,
+    ROOM_ENTITY_KEYS,
     DOMAIN,
     VERSION,
     is_circuit_entry,
@@ -43,6 +44,8 @@ ROOM_KEYS = (
     "mode",
     "status",
     "problem",
+    "target",
+    "valve_requested",
     "duty",
     "requested_setpoint",
     "integral",
@@ -52,12 +55,15 @@ ROOM_KEYS = (
     "water_temperature",
 )
 CIRCUIT_KEYS = ("circuit_mode", "circuit_setpoint", "circuit_water", "circuit_status", "circuit_problem")
-HOUSE_KEYS = ("heat_source_mode", "heat_pump_target", "heat_source_status", "heat_source_problem", "fire")
-# What the controller reads from a thermostat, besides its state.
-THERMOSTAT_ATTRIBUTES = ("current_temperature", "temperature", "hvac_action")
+HOUSE_KEYS = ("control", "heat_source_mode", "heat_pump_target", "heat_source_status", "heat_source_problem", "fire")
+# What the controller reads from a thermostat, besides its state. The preset shows whether
+# the valve was driven by presets and when someone set the thermostat by hand.
+THERMOSTAT_ATTRIBUTES = ("current_temperature", "temperature", "hvac_action", "preset_mode")
 # What the controller saw behind its corrections: the share of full sun, and how much
 # colder than usual it was outside.
 ROOM_ATTRIBUTES = {
+    # How much of the planned heat an open minute delivered with the water arriving then.
+    "duty": ("credit",),
     "sun_correction": ("sun_pct",),
     "outdoor_correction": ("colder_than_usual",),
     "fire_correction": ("burning",),
@@ -66,6 +72,7 @@ ROOM_ATTRIBUTES = {
 OWN_ATTRIBUTES = {
     "circuit_setpoint": ("valve_setpoint", "highest_duty", "neediest_room"),
     "circuit_water": ("measured",),
+    "circuit_status": ("wants_on",),
     "heat_pump_target": ("need", "margin", "buffer_top", "hot_water"),
     "fire": ("jacket_temperature", "pump"),
 }
@@ -169,6 +176,10 @@ async def async_build_report(hass: HomeAssistant, days: int = DEFAULT_DAYS) -> d
             if item.translation_key in ROOM_KEYS
         }
         attributes[config[CONF_THERMOSTAT]] = THERMOSTAT_ATTRIBUTES
+        # The temperatures of the presets that open and close the valve.
+        for key in ROOM_ENTITY_KEYS:
+            if config.get(key):
+                attributes[config[key]] = ()
         for key, entity in entities.items():
             attributes[entity] = ROOM_ATTRIBUTES.get(key, ())
         rooms.append(

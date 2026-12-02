@@ -281,6 +281,11 @@ async def test_the_report_holds_the_circuits_and_the_heat_source(hass: HomeAssis
     assert columns[HEAT_PUMP] == ["time", "state", "temperature", "current_temperature"]
     assert SUPPLY in columns and VALVE in columns and BUFFER in columns
     assert columns[CIRCUIT_SETPOINT] == ["time", "state", "valve_setpoint", "highest_duty", "neediest_room"]
+    assert columns[THERMOSTAT] == ["time", "state", "current_temperature", "temperature", "hvac_action", "preset_mode"]
+    assert columns["sensor.pilot_duty"] == ["time", "state", "credit"]
+    assert columns["sensor.basement_status"] == ["time", "state", "wants_on"]
+    assert "number.pilot_target" in columns and "binary_sensor.pilot_valve_requested" in columns
+    assert report["heat_source"]["entities"]["control"] == "switch.what_the_heat_control"
 
 
 SWITCH = "switch.basement_circuit"

@@ -257,7 +257,7 @@
     }
 
     _report() {
-      const note = this._reportNote || "The last 7 days in one file: thermostats, circuits, the heat source, outdoor and PV history, and everything learned.";
+      const note = this._reportNote || "The last 7 days in one file: thermostats with their presets, circuits, the heat source, outdoor and PV history, and everything learned.";
       const label = this._reportBusy ? "Preparing…" : "Download full report";
       return `<div class="card report"><span role="status">${escapeHtml(note)}</span><button data-action="report" ${this._reportBusy ? "disabled" : ""}>${label}</button></div>`;
     }

@@ -84,6 +84,7 @@ SENSORS = (
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=0,
         value=lambda data: data.step.decision.duty,
+        attributes=lambda data: {"credit": round(data.step.decision.credit, 2)},
     ),
     ZoneSensorDescription(
         key="requested_setpoint",
@@ -232,6 +233,7 @@ CIRCUIT_SENSORS = (
         device_class=SensorDeviceClass.ENUM,
         options=[status.value for status in CircuitStatus],
         value=lambda data: data.step.status.value,
+        attributes=lambda data: {"wants_on": data.step.wants_on},
     ),
     CircuitSensorDescription(
         key="circuit_writes",
