@@ -446,10 +446,13 @@ class ZoneRunner:
             if self._watchdog.settled(now_s, self._config.confirm_after_s) and self._in_own_preset(reading):
                 self._confirmed = True
             return False
+        if self._uses_presets():
+            # Controlling with presets the integration never leaves them itself, so a thermostat
+            # out of them holds what someone set. Its own hand back writes the target, which
+            # taken over changes nothing.
+            return reading.preset_mode is not None and not self._in_own_preset(reading)
         if not self._confirmed:
             return False
-        if self._uses_presets():
-            return reading.preset_mode is not None and not self._in_own_preset(reading)
         # A command that did not arrive, or the plain target handed back before.
         known = (self._previous_commanded, self._controller.target)
         return not any(value is not None and abs(setpoint - value) < 0.01 for value in known)

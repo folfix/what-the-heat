@@ -2,6 +2,10 @@
 
 Each version is also a GitHub release with the same notes, which Home Assistant shows when it offers the update.
 
+## 0.15.3
+
+- With presets, a thermostat in custom mode always holds what someone set, and its setpoint becomes the room's target once it has not changed for 2 minutes. The integration no longer first waits to see its own command taken. This also takes over a setpoint set while What the Heat was switched off or Home Assistant was stopped.
+
 ## 0.15.2
 
 - A setpoint set on the thermostat soon after the valve opened or closed is now taken as the room's target. Before, it could be taken for a command the thermostat had not received and overwritten, because the integration waited 2 minutes, two of its steps, before trusting that the thermostat had taken its own command. It now waits 30 seconds.

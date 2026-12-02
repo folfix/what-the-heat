@@ -152,10 +152,26 @@ class WallChangeTest(unittest.TestCase):
 
     def test_after_a_restart_the_plain_target_is_no_change(self) -> None:
         # The thermostat holds the plain target in custom, and the first commands fail.
-        room, device = runner(), Device(setpoint=22.0)
+        room, device = runner(), Device(setpoint=23.0)
         device.follows = False
         run(room, device, 10)
         self.assertEqual(room.target, 23.0)
+
+    def test_a_setpoint_set_while_the_integration_was_off_is_taken(self) -> None:
+        room, device = runner(), Device(setpoint=22.0)
+        device.follows = False
+        run(room, device, 4)
+        self.assertEqual(room.target, 22.0)
+
+    def test_custom_is_taken_at_once_without_waiting_for_a_confirmation(self) -> None:
+        room, device = runner(integral=0.0), Device(temperature=24.0)
+        run(room, device, 1)
+        self.assertEqual(device.preset, "sleep")
+        device.press(22.0)
+        step = run(room, device, 1, 1)
+        self.assertEqual(step.commands, ())
+        run(room, device, 3, 2)
+        self.assertEqual(room.target, 22.0)
 
     def test_without_presets_a_setpoint_set_on_the_wall_becomes_the_target(self) -> None:
         room, device = runner(presets=False), Device()
