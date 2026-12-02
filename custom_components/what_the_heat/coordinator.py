@@ -89,6 +89,8 @@ class ZoneData:
     today: dict[str, Any] | None
     learned: LearnedState
     colder_than_usual: float | None
+    fire: bool | None = None
+    circuit: str | None = None  # the title of the circuit the water comes from
 
 
 def merged_config(entry: ConfigEntry) -> dict[str, Any]:
@@ -113,6 +115,18 @@ def _is_available(state: State | None) -> bool:
     return state is not None and state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)
 
 
+def available_state(hass: HomeAssistant, entity_id: str | None) -> State | None:
+    """Return an entity's state, or None if it is not set, unavailable or unknown."""
+    state = hass.states.get(entity_id) if entity_id else None
+    return state if _is_available(state) else None
+
+
+def read_number(hass: HomeAssistant, entity_id: str | None) -> float | None:
+    """Return an entity's state as a number, or None."""
+    state = available_state(hass, entity_id)
+    return None if state is None else _number(state.state)
+
+
 def _learning(learned: LearnedState, integral: float, sun_reference_w: float) -> dict[str, Any]:
     """Return what a room has learned, for the daily row, so that the report shows how it changed."""
     return {
@@ -122,6 +136,7 @@ def _learning(learned: LearnedState, integral: float, sun_reference_w: float) ->
         "sun_active": learned.sun_active,
         "sun_profile": [round(value, 2) for value in learned.sun_profile],
         "outdoor_weight": round(learned.outdoor_weight, 4),
+        "fire_weight": round(learned.fire_weight, 2),
         "sun_reference_w": round(sun_reference_w),
     }
 
@@ -184,6 +199,7 @@ class ZoneCoordinator(DataUpdateCoordinator[ZoneData]):
             learned_s=state.get("learned_s", 0.0),
             solar=state.get("solar"),
             outdoor=state.get("outdoor"),
+            fire=state.get("fire"),
         )
         self.log = DailyLog(**stored.get("log", {}))
 
@@ -193,18 +209,28 @@ class ZoneCoordinator(DataUpdateCoordinator[ZoneData]):
 
     async def _async_update_data(self) -> ZoneData:
         now_s = dt_util.utcnow().timestamp()
+        from .circuit_coordinator import circuit_of_room  # noqa: PLC0415
+
         reading = read_thermostat(self.hass.states.get(self._thermostat))
+        # A room on a circuit gets the circuit's water, the others the shared setting.
         water = self._global.water_temperature
+        circuit = circuit_of_room(self.hass, self.config_entry.entry_id)
+        circuit_title = None
+        if circuit is not None and circuit.data is not None and circuit.data.step.water is not None:
+            water = circuit.data.step.water
+            circuit_title = circuit.config_entry.title
         outdoor = self._read_number(self._global.outdoor_entity)
         pv_w = self._read_power(self._global.pv_entity)
         sun = self._global.sun_share(pv_w, now_s)
+        fire, fire_recent = self._global.fire_state(now_s)
         # The sun is learned by solar time, which does not jump when the clocks change.
         solar_date, solar_hour = solar_time(now_s, self.hass.config.longitude)
-        step = self.runner.step(now_s, reading, water, sun, solar_date, solar_hour, outdoor)
+        step = self.runner.step(now_s, reading, water, sun, solar_date, solar_hour, outdoor, fire, fire_recent)
         decision = step.decision
         LOGGER.debug(
-            "%s: mode=%s status=%s room=%s filtered=%s setpoint=%s hvac=%s/%s water=%s sun=%s outdoor=%s "
-            "duty=%.1f sun_correction=%.1f outdoor_correction=%.1f integral=%.1f valve_open=%s requested=%s commands=%d",
+            "%s: mode=%s status=%s room=%s filtered=%s setpoint=%s hvac=%s/%s water=%s sun=%s outdoor=%s fire=%s "
+            "duty=%.1f sun_correction=%.1f outdoor_correction=%.1f fire_correction=%.1f integral=%.1f valve_open=%s "
+            "requested=%s commands=%d",
             self._thermostat,
             step.mode.value,
             decision.status.value,
@@ -216,9 +242,11 @@ class ZoneCoordinator(DataUpdateCoordinator[ZoneData]):
             water,
             sun,
             outdoor,
+            fire,
             decision.duty,
             decision.sun,
             decision.outdoor,
+            decision.fire,
             decision.integral,
             decision.valve_open,
             decision.setpoint,
@@ -243,6 +271,8 @@ class ZoneCoordinator(DataUpdateCoordinator[ZoneData]):
             sun_correction=None if sun is None else decision.sun,
             outdoor_correction=None if outdoor is None else decision.outdoor,
             learning=_learning(learned, decision.integral, self._global.sun_reference_w),
+            fire=fire,
+            fire_correction=None if fire is None else decision.fire,
         )
         self._update_notification(step.problems)
         # A delayed save restarts its timer on each call, so it is only called when due.
@@ -250,20 +280,24 @@ class ZoneCoordinator(DataUpdateCoordinator[ZoneData]):
             self._last_save_s = now_s
             self._store.async_delay_save(self.snapshot, 1)
         return ZoneData(
-            step, reading, water, outdoor, sun, self.log.today, learned, self.runner.colder_than_usual
+            step,
+            reading,
+            water,
+            outdoor,
+            sun,
+            self.log.today,
+            learned,
+            self.runner.colder_than_usual,
+            fire,
+            circuit_title,
         )
 
-    def _available_state(self, entity_id: str | None) -> State | None:
-        state = self.hass.states.get(entity_id) if entity_id else None
-        return state if _is_available(state) else None
-
     def _read_number(self, entity_id: str | None) -> float | None:
-        state = self._available_state(entity_id)
-        return None if state is None else _number(state.state)
+        return read_number(self.hass, entity_id)
 
     def _read_power(self, entity_id: str | None) -> float | None:
         """Return the power in watts, whatever unit the sensor reports it in."""
-        state = self._available_state(entity_id)
+        state = available_state(self.hass, entity_id)
         value = None if state is None else _number(state.state)
         unit = None if state is None else state.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
         if value is None or unit in (None, UnitOfPower.WATT):

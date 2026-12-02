@@ -1,7 +1,8 @@
 """A full report of the last days in one file, for evaluating the rooms elsewhere.
 
-It holds the raw history of the thermostats, the outdoor and PV sensors and the rooms' own
-entities from the recorder, and everything each room has learned. Entity names and room
+It holds the raw history of the thermostats, the outdoor and PV sensors, the circuits, the
+heat source and the rooms' own entities from the recorder, and everything each room has
+learned. Entity names and room
 titles stay in it, so it belongs to the owner, not to the public repository.
 """
 
@@ -22,7 +23,15 @@ from homeassistant.helpers.http import KEY_HASS
 from homeassistant.helpers.json import json_bytes
 from homeassistant.util import dt as dt_util
 
-from .const import CONF_THERMOSTAT, DOMAIN, VERSION, is_settings_entry
+from .const import (
+    CIRCUIT_ENTITY_KEYS,
+    CONF_THERMOSTAT,
+    DOMAIN,
+    VERSION,
+    is_circuit_entry,
+    is_room_entry,
+    is_settings_entry,
+)
 from .coordinator import merged_config
 from .settings import async_get_settings
 
@@ -39,13 +48,28 @@ ROOM_KEYS = (
     "integral",
     "sun_correction",
     "outdoor_correction",
+    "fire_correction",
     "water_temperature",
 )
+CIRCUIT_KEYS = ("circuit_mode", "circuit_setpoint", "circuit_water", "circuit_status", "circuit_problem")
+HOUSE_KEYS = ("heat_source_mode", "heat_pump_target", "heat_source_status", "heat_source_problem", "fire")
 # What the controller reads from a thermostat, besides its state.
 THERMOSTAT_ATTRIBUTES = ("current_temperature", "temperature", "hvac_action")
 # What the controller saw behind its corrections: the share of full sun, and how much
 # colder than usual it was outside.
-ROOM_ATTRIBUTES = {"sun_correction": ("sun_pct",), "outdoor_correction": ("colder_than_usual",)}
+ROOM_ATTRIBUTES = {
+    "sun_correction": ("sun_pct",),
+    "outdoor_correction": ("colder_than_usual",),
+    "fire_correction": ("burning",),
+}
+# What the heat source and the circuits saw behind their decisions.
+OWN_ATTRIBUTES = {
+    "circuit_setpoint": ("valve_setpoint", "highest_duty", "neediest_room"),
+    "circuit_water": ("measured",),
+    "heat_pump_target": ("need", "margin", "buffer_top", "hot_water"),
+    "fire": ("jacket_temperature", "pump"),
+}
+HEAT_PUMP_ATTRIBUTES = ("temperature", "current_temperature")
 _REGISTERED = f"{DOMAIN}_report_registered"
 
 
@@ -88,12 +112,54 @@ async def async_build_report(hass: HomeAssistant, days: int = DEFAULT_DAYS) -> d
     settings = await async_get_settings(hass)
     registry = er.async_get(hass)
     rooms: list[dict[str, Any]] = []
+    circuits: list[dict[str, Any]] = []
+    heat_source: dict[str, Any] | None = None
     # The entities whose history goes in, each with the attributes worth keeping.
-    attributes: dict[str, tuple[str, ...]] = {
-        entity: () for entity in (settings.outdoor_entity, settings.pv_entity, *settings.report_entities) if entity
-    }
+    shared_entities = (
+        settings.outdoor_entity,
+        settings.pv_entity,
+        settings.buffer_entity,
+        settings.hot_water_entity,
+        settings.fireplace_entity,
+        settings.fireplace_pump_entity,
+        *settings.report_entities,
+    )
+    attributes: dict[str, tuple[str, ...]] = {entity: () for entity in shared_entities if entity}
+    if settings.heat_pump_entity:
+        attributes[settings.heat_pump_entity] = HEAT_PUMP_ATTRIBUTES
+
+    def own_entities(entry_id: str, keys: tuple[str, ...]) -> dict[str, str]:
+        entities = {
+            item.translation_key: item.entity_id
+            for item in er.async_entries_for_config_entry(registry, entry_id)
+            if item.translation_key in keys
+        }
+        for key, entity in entities.items():
+            attributes[entity] = OWN_ATTRIBUTES.get(key, ())
+        return entities
+
     for entry in hass.config_entries.async_entries(DOMAIN):
-        if is_settings_entry(entry) or entry.state is not ConfigEntryState.LOADED:
+        if entry.state is not ConfigEntryState.LOADED:
+            continue
+        if is_settings_entry(entry):
+            heat_source = {"entities": own_entities(entry.entry_id, HOUSE_KEYS), **entry.runtime_data.snapshot()}
+            continue
+        if is_circuit_entry(entry):
+            config = merged_config(entry)
+            for key in CIRCUIT_ENTITY_KEYS:
+                if config.get(key):
+                    attributes[config[key]] = ()
+            circuits.append(
+                {
+                    "title": entry.title,
+                    "entry_id": entry.entry_id,
+                    "config": config,
+                    "entities": own_entities(entry.entry_id, CIRCUIT_KEYS),
+                    **entry.runtime_data.snapshot(),
+                }
+            )
+            continue
+        if not is_room_entry(entry):
             continue
         coordinator = entry.runtime_data
         config = merged_config(entry)
@@ -108,6 +174,7 @@ async def async_build_report(hass: HomeAssistant, days: int = DEFAULT_DAYS) -> d
         rooms.append(
             {
                 "title": entry.title,
+                "entry_id": entry.entry_id,
                 "thermostat": config[CONF_THERMOSTAT],
                 "entities": entities,
                 "config": config,
@@ -131,6 +198,8 @@ async def async_build_report(hass: HomeAssistant, days: int = DEFAULT_DAYS) -> d
             "history_columns": {entity: ["time", "state", *names] for entity, names in sorted(attributes.items())},
         },
         "shared": settings.snapshot(),
+        "heat_source": heat_source,
+        "circuits": circuits,
         "rooms": rooms,
         "history": await _async_history(hass, start, end, attributes),
     }

@@ -1,0 +1,303 @@
+"""The heat pump behind the buffer: the water temperature it should make.
+
+The circuits say which water temperature they need, and the heat pump is asked for the
+highest of them plus a margin for the buffer and the mixing valves. The margin learns from
+the circuits: it grows while one of them cannot reach its setpoint, and shrinks again while
+none falls short. While the fireplace burns and the buffer is already warm enough, the heat
+pump is asked for its lowest temperature, so that the fire does the work.
+
+The temperature asked for never exceeds the highest allowed water temperature, which
+protects the floors. When there is nothing to control, or on hand back, the heat pump goes
+back to its own mode, usually its weather curve.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from enum import Enum
+
+from .runner import Mode
+
+NOT_FOLLOWING = "not_following"
+_TOLERANCE = 0.05
+
+
+@dataclass(frozen=True)
+class HeatSourceConfig:
+    """Limits and pace of the heat pump control."""
+
+    # The highest water temperature ever asked for. It protects the floors.
+    max_water: float = 38.0
+    min_water: float = 25.0
+    step: float = 1.0
+    margin: float = 3.0
+    min_margin: float = 1.0
+    max_margin: float = 8.0
+    # The margin grows by a step after a circuit has been short for this long, and shrinks
+    # by a step after none has been short for this long.
+    raise_margin_after_s: float = 30 * 60.0
+    lower_margin_after_s: float = 6 * 3600.0
+    # The fire takes over once the buffer is this much warmer than the circuits need, and
+    # after giving back it waits this long before it may take over again, so that the
+    # compressor does not start and stop with every swing of the buffer.
+    fire_margin: float = 1.0
+    fire_reentry_s: float = 3600.0
+    # Without any need from the circuits for this long, the heat pump is handed back.
+    stale_s: float = 30 * 60.0
+    retry_s: float = 5 * 60.0
+    alert_after: int = 3
+    control_mode: str = "heat"
+    fallback_mode: str = "auto"
+    max_step_s: float = 5 * 60.0
+
+
+class HeatSourceStatus(Enum):
+    """What the heat pump is doing for the house."""
+
+    NORMAL = "normal"
+    FIRE = "fire"  # the fire covers the need, and the heat pump waits
+    AT_LIMIT = "at_limit"  # a circuit falls short although the water is at its highest allowed
+    HANDED_BACK = "handed_back"  # the heat pump runs on its own
+
+
+@dataclass(frozen=True)
+class CircuitNeed:
+    """What one circuit needs from the heat source."""
+
+    setpoint: float
+    below: bool  # the circuit's water stays below its setpoint
+
+
+@dataclass(frozen=True)
+class HeatPumpReading:
+    """What the heat pump's climate entity reports. Everything is None while it is unavailable."""
+
+    hvac_mode: str | None = None
+    target: float | None = None
+    hvac_modes: tuple[str, ...] = ()
+    min_temp: float | None = None
+    max_temp: float | None = None
+
+
+class HeatSourceCommandKind(Enum):
+    """Actions on the heat pump."""
+
+    SET_MODE = "set_mode"
+    SET_TEMPERATURE = "set_temperature"
+
+
+@dataclass(frozen=True)
+class HeatSourceCommand:
+    """One action for the Home Assistant layer to carry out."""
+
+    kind: HeatSourceCommandKind
+    mode: str | None = None
+    temperature: float | None = None
+
+
+@dataclass(frozen=True)
+class HeatSourceStep:
+    """Result of one step."""
+
+    mode: Mode
+    status: HeatSourceStatus
+    target: float | None  # the water temperature asked of the heat pump, None when handed back
+    need: float | None  # the highest setpoint of the circuits
+    margin: float
+    commands: tuple[HeatSourceCommand, ...]
+    problems: frozenset[str]
+    writes: int
+
+
+class HeatSourceRunner:
+    """Asks the heat pump for the water the circuits need, and no more."""
+
+    def __init__(
+        self,
+        config: HeatSourceConfig | None = None,
+        mode: Mode = Mode.ACTIVE,
+        margin: float | None = None,
+        writes: int = 0,
+    ) -> None:
+        self._config = config or HeatSourceConfig()
+        self._mode = mode
+        self._margin = self._config.margin if margin is None else margin
+        self._writes = writes
+        self._last_step_s: float | None = None
+        self._start_s: float | None = None
+        self._need: float | None = None
+        self._need_s: float | None = None
+        self._raise_s = 0.0
+        self._lower_s = 0.0
+        self._fire_hold = False
+        self._fire_left_s: float | None = None
+        self._last_command: HeatSourceCommand | None = None
+        self._sent_s = 0.0
+        self._failures = 0
+        self._released = False
+
+    @property
+    def mode(self) -> Mode:
+        """Return the current mode."""
+        return self._mode
+
+    @property
+    def config(self) -> HeatSourceConfig:
+        """Return the settings."""
+        return self._config
+
+    def set_mode(self, mode: Mode) -> None:
+        """Change who is in charge of the heat pump."""
+        if mode is self._mode:
+            return
+        self._mode = mode
+        self._last_command = None
+        self._failures = 0
+        self._released = False
+
+    def snapshot(self) -> dict:
+        """Return the state worth keeping across a restart."""
+        return {"mode": self._mode.value, "margin": self._margin, "writes": self._writes}
+
+    def step(
+        self,
+        now_s: float,
+        circuits: list[CircuitNeed],
+        reading: HeatPumpReading,
+        buffer_top: float | None = None,
+        hot_water: bool | None = None,
+        fire: bool | None = None,
+    ) -> HeatSourceStep:
+        """Advance by one step.
+
+        `circuits` are the needs of the circuits, `buffer_top` the temperature at the top of
+        the buffer, `hot_water` whether the heat pump is heating domestic hot water, during
+        which the circuits may fall short without saying anything about the margin, and
+        `fire` whether the fireplace burns.
+        """
+        config = self._config
+        dt_s = 0.0 if self._last_step_s is None else max(0.0, now_s - self._last_step_s)
+        self._last_step_s = now_s
+        step_s = min(dt_s, config.max_step_s)
+        if self._start_s is None:
+            self._start_s = now_s
+
+        if circuits:
+            self._need = max(circuit.setpoint for circuit in circuits)
+            self._need_s = now_s
+        # After a start the circuits may come up a little later, so nothing is handed back yet.
+        quiet_s = now_s - (self._start_s if self._need_s is None else self._need_s)
+        if not circuits and quiet_s > config.stale_s:
+            self._need = None
+        need = self._need
+        waiting = need is None and quiet_s <= config.stale_s
+        short = any(circuit.below for circuit in circuits)
+        low, high = self._limits(reading)
+        handed_back = self._mode is Mode.HANDBACK or need is None
+
+        self._update_fire(now_s, need, buffer_top, fire, handed_back)
+        target = None
+        if not handed_back:
+            assert need is not None
+            target = low if self._fire_hold else self._clamp(need + self._margin, low, high)
+            if self._mode is Mode.ACTIVE and not hot_water and not self._fire_hold:
+                self._learn_margin(short, target >= high - _TOLERANCE, step_s)
+
+        if handed_back:
+            status = HeatSourceStatus.HANDED_BACK
+        elif self._fire_hold:
+            status = HeatSourceStatus.FIRE
+        elif short and target is not None and target >= high - _TOLERANCE:
+            status = HeatSourceStatus.AT_LIMIT
+        else:
+            status = HeatSourceStatus.NORMAL
+
+        commands: list[HeatSourceCommand] = []
+        if self._mode is not Mode.OBSERVE and reading.hvac_mode is not None and not waiting:
+            self._drive(now_s, reading, target, commands)
+        problems = frozenset({NOT_FOLLOWING}) if self._failures >= config.alert_after else frozenset()
+        return HeatSourceStep(
+            self._mode, status, target, need, self._margin, tuple(commands), problems, self._writes
+        )
+
+    def _limits(self, reading: HeatPumpReading) -> tuple[float, float]:
+        config = self._config
+        low = config.min_water if reading.min_temp is None else max(config.min_water, reading.min_temp)
+        high = config.max_water if reading.max_temp is None else min(config.max_water, reading.max_temp)
+        # The highest allowed water temperature always wins.
+        return min(low, config.max_water), max(min(low, config.max_water), high)
+
+    def _clamp(self, value: float, low: float, high: float) -> float:
+        step = self._config.step
+        # Rounded up, so that the margin is never cut short, and the limits rounded inwards.
+        return min(math.floor(high / step + 1e-9) * step, max(math.ceil(low / step - 1e-9) * step, math.ceil(value / step - 1e-9) * step))
+
+    def _learn_margin(self, short: bool, at_limit: bool, step_s: float) -> None:
+        config = self._config
+        if short:
+            self._lower_s = 0.0
+            if at_limit:
+                self._raise_s = 0.0
+                return
+            self._raise_s += step_s
+            if self._raise_s >= config.raise_margin_after_s:
+                self._margin = min(config.max_margin, self._margin + config.step)
+                self._raise_s = 0.0
+        else:
+            self._raise_s = 0.0
+            self._lower_s += step_s
+            if self._lower_s >= config.lower_margin_after_s:
+                self._margin = max(config.min_margin, self._margin - config.step)
+                self._lower_s = 0.0
+
+    def _update_fire(
+        self, now_s: float, need: float | None, buffer_top: float | None, fire: bool | None, handed_back: bool
+    ) -> None:
+        config = self._config
+        if self._fire_hold:
+            if handed_back or not fire or buffer_top is None or need is None or buffer_top < need:
+                self._fire_hold = False
+                self._fire_left_s = now_s
+            return
+        if handed_back or not fire or buffer_top is None or need is None:
+            return
+        if self._fire_left_s is not None and now_s - self._fire_left_s < config.fire_reentry_s:
+            return
+        if buffer_top >= need + config.fire_margin:
+            self._fire_hold = True
+
+    def _drive(
+        self, now_s: float, reading: HeatPumpReading, target: float | None, commands: list[HeatSourceCommand]
+    ) -> None:
+        config = self._config
+        if target is None:
+            # Back to the heat pump's own mode, once. Whatever happens to it after that is
+            # the owner's business.
+            fallback = config.fallback_mode
+            if self._released or (reading.hvac_modes and fallback not in reading.hvac_modes):
+                return
+            if reading.hvac_mode == fallback:
+                self._released = True
+                self._failures = 0
+                return
+            self._send(now_s, HeatSourceCommand(HeatSourceCommandKind.SET_MODE, mode=fallback), commands)
+            return
+        self._released = False
+        if reading.hvac_mode != config.control_mode:
+            self._send(now_s, HeatSourceCommand(HeatSourceCommandKind.SET_MODE, mode=config.control_mode), commands)
+        elif reading.target is None or abs(reading.target - target) >= _TOLERANCE:
+            self._send(now_s, HeatSourceCommand(HeatSourceCommandKind.SET_TEMPERATURE, temperature=target), commands)
+        else:
+            self._failures = 0
+            self._last_command = None
+
+    def _send(self, now_s: float, command: HeatSourceCommand, commands: list[HeatSourceCommand]) -> None:
+        if command == self._last_command:
+            if now_s - self._sent_s < self._config.retry_s:
+                return
+            self._failures += 1
+        self._last_command = command
+        self._sent_s = now_s
+        self._writes += 1
+        commands.append(command)

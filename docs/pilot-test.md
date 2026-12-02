@@ -4,7 +4,7 @@ How to run the first real test on one closed room. Background and criteria are i
 
 ## What runs in this test
 
-Only PID and cycles, with no prediction from the forecast. Each room learns its steady demand and, with a PV sensor, what the sun does to it at each hour. The integration writes only to the room's thermostat, and only in `Active` mode. It neither reads nor changes the mixing valves, the buffer or the heat pump.
+Only PID and cycles, with no prediction from the forecast. Each room learns its steady demand and, with a PV sensor, what the sun does to it at each hour. The integration writes only to the room's thermostat, and only in `Active` mode. It neither reads nor changes the mixing valves, the buffer or the heat pump, unless circuits and a heat pump are configured, which came after the pilot.
 
 ## 1. Install
 

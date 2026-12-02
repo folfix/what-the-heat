@@ -1,8 +1,9 @@
 """Settings shared by all rooms.
 
-The outdoor and PV sensors rarely change, so they are kept in the integration's own settings
-entry and changed with Configure. The water temperature may change over time, so it is set
-on the sidebar page or with a service, and saved here.
+The outdoor and PV sensors and the heat source rarely change, so they are kept in the
+integration's own settings entry and changed with Configure. The water temperature for rooms
+without a circuit may change over time, so it is set on the sidebar page or with a service,
+and saved here. Whether the fireplace burns is worked out here once for the whole house.
 """
 
 from __future__ import annotations
@@ -19,6 +20,12 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
 
 from .const import (
+    CONF_BUFFER_ENTITY,
+    CONF_FIREPLACE_ENTITY,
+    CONF_FIREPLACE_PUMP_ENTITY,
+    CONF_HEAT_PUMP_ENTITY,
+    CONF_HOT_WATER_ENTITY,
+    CONF_MAX_WATER,
     CONF_OUTDOOR_ENTITY,
     CONF_PV_ENTITY,
     CONF_REPORT_ENTITIES,
@@ -30,8 +37,10 @@ from .const import (
     SAVE_INTERVAL_S,
     SERVICE_SET_WATER_TEMPERATURE,
     STORAGE_VERSION,
+    is_room_entry,
     is_settings_entry,
 )
+from .core.fire import FireDetector
 from .core.sun import SunSignal
 
 _SETTINGS = f"{DOMAIN}_settings"
@@ -42,10 +51,7 @@ _WATER_SCHEMA = vol.Schema(
 
 
 class GlobalSettings:
-    """The shared settings, and the share of full sun from PV, worked out once for the house.
-
-    This integration neither reads nor changes the heat source.
-    """
+    """The shared settings, the share of full sun from PV and the fire, worked out once for the house."""
 
     def __init__(self, hass: HomeAssistant) -> None:
         self._hass = hass
@@ -54,6 +60,14 @@ class GlobalSettings:
         self.outdoor_entity: str | None = None
         self.pv_entity: str | None = None
         self.report_entities: list[str] = []
+        self.buffer_entity: str | None = None
+        self.heat_pump_entity: str | None = None
+        self.hot_water_entity: str | None = None
+        self.fireplace_entity: str | None = None
+        self.fireplace_pump_entity: str | None = None
+        self.max_water = MAX_WATER_TEMPERATURE
+        # Updated every minute by the shared settings entry while it runs.
+        self.fire = FireDetector()
         self._sun = SunSignal()
         self._sun_entity: str | None = None  # the PV sensor whose full sun the signal holds
         self._last_save_s: float | None = None
@@ -64,12 +78,20 @@ class GlobalSettings:
         self.water_temperature = stored.get(CONF_WATER_TEMPERATURE, DEFAULT_WATER_TEMPERATURE)
         self._sun = SunSignal(**stored.get("sun", {}))
         self._sun_entity = stored.get(CONF_PV_ENTITY)
+        self.fire = FireDetector(**stored.get("fire", {}))
 
     def apply(self, options: Mapping[str, Any]) -> None:
         """Use the sensors of the settings entry. A missing one is not used."""
         self.outdoor_entity = options.get(CONF_OUTDOOR_ENTITY) or None
         self.pv_entity = options.get(CONF_PV_ENTITY) or None
         self.report_entities = list(options.get(CONF_REPORT_ENTITIES) or [])
+        self.buffer_entity = options.get(CONF_BUFFER_ENTITY) or None
+        self.heat_pump_entity = options.get(CONF_HEAT_PUMP_ENTITY) or None
+        self.hot_water_entity = options.get(CONF_HOT_WATER_ENTITY) or None
+        self.fireplace_entity = options.get(CONF_FIREPLACE_ENTITY) or None
+        self.fireplace_pump_entity = options.get(CONF_FIREPLACE_PUMP_ENTITY) or None
+        # The setting can lower the highest water temperature, never raise it.
+        self.max_water = min(MAX_WATER_TEMPERATURE, float(options.get(CONF_MAX_WATER) or MAX_WATER_TEMPERATURE))
         if self.pv_entity != self._sun_entity:
             # Another installation has its own full sun. A saved sensor that no longer exists was
             # renamed while this version was not running, so it keeps its full sun too.
@@ -95,6 +117,21 @@ class GlobalSettings:
         await self._store.async_save(self._stored())
 
     @property
+    def has_fireplace(self) -> bool:
+        """Return whether a fireplace is configured."""
+        return self.fireplace_entity is not None or self.fireplace_pump_entity is not None
+
+    def fire_state(self, now_s: float) -> tuple[bool | None, bool]:
+        """Return whether the fire burns, None while unknown, and whether it burnt recently."""
+        if not self.has_fireplace:
+            return None, False
+        return self.fire.burning, self.fire.recent(now_s)
+
+    def save_soon(self) -> None:
+        """Save what was learned, a little later."""
+        self._store.async_delay_save(self._stored, 1)
+
+    @property
     def sun_reference_w(self) -> float:
         """Return the PV power that counts as full sun."""
         return self._sun.reference_w
@@ -106,7 +143,14 @@ class GlobalSettings:
             CONF_OUTDOOR_ENTITY: self.outdoor_entity,
             CONF_PV_ENTITY: self.pv_entity,
             CONF_REPORT_ENTITIES: self.report_entities,
+            CONF_BUFFER_ENTITY: self.buffer_entity,
+            CONF_HEAT_PUMP_ENTITY: self.heat_pump_entity,
+            CONF_HOT_WATER_ENTITY: self.hot_water_entity,
+            CONF_FIREPLACE_ENTITY: self.fireplace_entity,
+            CONF_FIREPLACE_PUMP_ENTITY: self.fireplace_pump_entity,
+            CONF_MAX_WATER: self.max_water,
             "sun": self._sun.snapshot(),
+            "fire": self.fire.snapshot(),
         }
 
     def sun_share(self, power_w: float | None, now_s: float) -> float | None:
@@ -119,7 +163,12 @@ class GlobalSettings:
         return share
 
     def _stored(self) -> dict[str, Any]:
-        return {CONF_WATER_TEMPERATURE: self.water_temperature, CONF_PV_ENTITY: self._sun_entity, "sun": self._sun.snapshot()}
+        return {
+            CONF_WATER_TEMPERATURE: self.water_temperature,
+            CONF_PV_ENTITY: self._sun_entity,
+            "sun": self._sun.snapshot(),
+            "fire": self.fire.snapshot(),
+        }
 
 
 def settings_entity_renamed(hass: HomeAssistant, old: str, new: str) -> None:
@@ -146,7 +195,7 @@ async def async_get_settings(hass: HomeAssistant) -> GlobalSettings:
 
 async def _async_refresh_rooms(hass: HomeAssistant) -> None:
     for entry in hass.config_entries.async_entries(DOMAIN):
-        if not is_settings_entry(entry) and entry.state is ConfigEntryState.LOADED:
+        if is_room_entry(entry) and entry.state is ConfigEntryState.LOADED:
             await entry.runtime_data.async_refresh()
 
 

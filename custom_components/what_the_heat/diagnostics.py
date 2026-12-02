@@ -8,17 +8,20 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
-from .const import is_settings_entry
+from .const import is_circuit_entry, is_settings_entry
 from .coordinator import merged_config
 from .settings import async_get_settings
 
 
 async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
-    """Return everything needed to evaluate a room's run, or the shared settings."""
+    """Return everything needed to evaluate a room's run, a circuit, or the shared settings and the heat source."""
     shared = (await async_get_settings(hass)).snapshot()
     if is_settings_entry(entry):
-        return {"shared": shared}
+        house = getattr(entry, "runtime_data", None)
+        return {"shared": shared, "heat_source": None if house is None else house.snapshot()}
     coordinator = entry.runtime_data
+    if is_circuit_entry(entry):
+        return {"config": merged_config(entry), "shared": shared, **coordinator.snapshot()}
     return {
         "config": merged_config(entry),
         "shared": shared,

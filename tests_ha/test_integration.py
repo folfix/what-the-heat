@@ -26,6 +26,7 @@ from pytest_homeassistant_custom_component.common import (
 from pytest_homeassistant_custom_component.components.recorder.common import async_wait_recording_done
 
 from custom_components.what_the_heat.const import (
+    CONF_MAX_WATER,
     CONF_OUTDOOR_ENTITY,
     CONF_PHASE_OFFSET,
     CONF_PV_ENTITY,
@@ -160,6 +161,13 @@ async def change_settings(hass: HomeAssistant, entry: MockConfigEntry, **options
     await hass.async_block_till_done()
 
 
+async def start_flow(hass: HomeAssistant, kind: str = "room") -> dict:
+    """Open Add entry and choose what to add."""
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    assert result["type"] is FlowResultType.MENU
+    return await hass.config_entries.flow.async_configure(result["flow_id"], {"next_step_id": kind})
+
+
 async def tick(hass: HomeAssistant, entry: MockConfigEntry) -> None:
     await entry.runtime_data.async_refresh()
     await hass.async_block_till_done()
@@ -173,17 +181,19 @@ async def test_the_first_setup_asks_for_the_shared_settings(hass: HomeAssistant)
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == SETTINGS_TITLE
-    assert result["result"].options == {CONF_OUTDOOR_ENTITY: OUTDOOR, CONF_PV_ENTITY: PV}
+    assert result["result"].options == {CONF_OUTDOOR_ENTITY: OUTDOOR, CONF_PV_ENTITY: PV, CONF_MAX_WATER: 38}
     await hass.async_block_till_done()
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
-    assert result["step_id"] == "user"
+    assert result["type"] is FlowResultType.MENU
+    assert result["menu_options"] == ["room", "circuit"]
 
 
 async def test_add_a_room_through_the_form(hass: HomeAssistant) -> None:
     set_thermostat(hass)
     await add_settings(hass)
-    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    result = await start_flow(hass)
     assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "room"
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
         {"name": "Pilot", CONF_THERMOSTAT: THERMOSTAT, **FORM},
@@ -198,7 +208,7 @@ async def test_a_thermostat_can_belong_to_only_one_room(hass: HomeAssistant) -> 
     set_thermostat(hass)
     await add_settings(hass)
     await add_room(hass)
-    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    result = await start_flow(hass)
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
         {"name": "Again", CONF_THERMOSTAT: THERMOSTAT, **FORM},
@@ -380,7 +390,7 @@ async def test_a_room_cannot_control_its_own_entity(hass: HomeAssistant) -> None
     set_thermostat(hass)
     await add_settings(hass)
     await add_room(hass)
-    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    result = await start_flow(hass)
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
         {"name": "Loop", CONF_THERMOSTAT: ROOM, **FORM},
@@ -902,7 +912,8 @@ async def test_diagnostics_contain_the_daily_measurements(hass: HomeAssistant) -
     assert result["today"]["outdoor_correction_pct"] == 0.0
     assert result["days"] == []
     shared = await async_get_config_entry_diagnostics(hass, settings)
-    assert shared == {"shared": result["shared"]}
+    assert shared["shared"] == result["shared"]
+    assert shared["heat_source"]["runner"]["mode"] == "active"
 
 
 async def test_state_is_saved_regularly(hass: HomeAssistant, hass_storage, freezer) -> None:

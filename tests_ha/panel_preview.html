@@ -21,7 +21,7 @@
 </style>
 </head>
 <body class="light">
-<!-- A development aid: serve the repository root and open this page to see the panel with made-up rooms. -->
+<!-- A development aid: serve the repository root and open this page to see the panel with made-up rooms, circuits and a heat source. -->
 <div id="tools"><button id="theme">Theme</button> <button id="empty">Empty</button></div>
 <what-the-heat-panel id="panel"></what-the-heat-panel>
 <script src="../custom_components/what_the_heat/frontend/panel.js"></script>
@@ -31,10 +31,24 @@
     heating_today: "sensor", longest_closed_today: "sensor", water_temperature: "sensor",
     setpoint_writes: "sensor", resends: "sensor", valve_requested: "binary_sensor", problem: "binary_sensor",
     learned_demand: "sensor", reset_learning: "button", sun_correction: "sensor", outdoor_correction: "sensor",
+    fire_correction: "sensor",
   };
+  const CIRCUIT_KEYS = {
+    circuit_mode: "select", circuit_setpoint: "sensor", circuit_water: "sensor", circuit_status: "sensor",
+    circuit_writes: "sensor", circuit_problem: "binary_sensor",
+  };
+  const SOURCE_KEYS = {
+    heat_source_mode: "select", heat_pump_target: "sensor", heat_source_status: "sensor", heat_source_writes: "sensor",
+    heat_source_problem: "binary_sensor", fire: "binary_sensor",
+  };
+  const CIRCUITS = [
+    { id: "basement", name: "Basement", mode: "active", setpoint: 33, valve: 32, water: 31.4, status: "normal", rooms: ["kitchen", "office"], neediest: "Old Kitchen", highest: 100, writes: 4, problem: false },
+    { id: "ground", name: "Ground floor", mode: "observe", setpoint: 31, valve: 32, water: 31.9, status: "below_setpoint", rooms: ["bedroom"], neediest: "A bedroom with a really quite long name that has to wrap", highest: 64, writes: 0, problem: false },
+  ];
+  const SOURCE = { mode: "active", target: 25, status: "fire", need: 33, margin: 3, buffer: 35.2, hotWater: false, fire: "on", jacket: 52, writes: 7, problem: false };
   const ROOMS = [
-    { id: "kitchen", name: "Old Kitchen", area: "Basement", mode: "observe", temp: 18.9, target: 21, action: "idle", duty: 100, band: 0, rms: 2.1, heating: 0, off: 0.02, writes: 0, resends: 0, valve: "on", reasons: [], learned: null, source: "thermostat", hours: 3, sun: 0, sunnyDays: 0, sunActive: false },
-    { id: "office", name: "Office", area: "Basement", mode: "active", temp: 21.1, target: 21, action: "heating", duty: 37, band: 98.4, rms: 0.08, heating: 36.5, off: 1.1, writes: 31, resends: 0, valve: "on", reasons: [], learned: 36, source: "controller", hours: 194, sun: 0, sunnyDays: 1, sunActive: false, colder: -1.3, outdoorCorrection: -2 },
+    { id: "kitchen", name: "Old Kitchen", area: "Basement", mode: "observe", fire: 0, fireWeight: 0, temp: 18.9, target: 21, action: "idle", duty: 100, band: 0, rms: 2.1, heating: 0, off: 0.02, writes: 0, resends: 0, valve: "on", reasons: [], learned: null, source: "thermostat", hours: 3, sun: 0, sunnyDays: 0, sunActive: false },
+    { id: "office", name: "Office", area: "Basement", mode: "active", fire: -18, fireWeight: 24, temp: 21.1, target: 21, action: "heating", duty: 37, band: 98.4, rms: 0.08, heating: 36.5, off: 1.1, writes: 31, resends: 0, valve: "on", reasons: [], learned: 36, source: "controller", hours: 194, sun: 0, sunnyDays: 1, sunActive: false, colder: -1.3, outdoorCorrection: -2 },
     { id: "bedroom", name: "A bedroom with a really quite long name that has to wrap", area: "", mode: "active", temp: 20.2, target: 21, action: "idle", duty: 64, band: 41, rms: 0.61, heating: 12, off: 5.4, writes: 47, resends: 6, valve: "off", reasons: ["thermostat_not_following", "readings_missing"], learned: 58, source: "controller", hours: 11, sun: -23, sunnyDays: 4, sunActive: true, colder: 2.4, outdoorCorrection: 6 },
     { id: "hall", name: "Hall", area: "Ground floor", mode: "handback", temp: null, target: 20.5, action: null, duty: null, band: null, rms: null, heating: null, off: null, writes: 2, resends: 0, valve: "off", reasons: [], learned: 22, source: "thermostat", hours: 40, sun: 0, sunnyDays: 0, sunActive: false },
   ];
@@ -46,15 +60,42 @@
     if (key === "sun_correction") return { ...base, state: String(room.sun), attributes: { sunny_days: room.sunnyDays, active: room.sunActive } };
     if (key === "outdoor_correction") return { ...base, state: String(room.outdoorCorrection ?? 0), attributes: { colder_than_usual: room.colder ?? null, weight: 0.6 } };
     if (key === "reset_learning") return { ...base, state: "unknown" };
+    if (key === "fire_correction") return { ...base, state: String(room.fire ?? 0), attributes: { burning: SOURCE.fire === "on", weight: room.fireWeight ?? 0 } };
     const value = { duty: room.duty, time_in_band_today: room.band, rms_deviation_today: room.rms, heating_today: room.heating, longest_closed_today: room.off, water_temperature: water, setpoint_writes: room.writes, resends: room.resends, mode: room.mode, valve_requested: room.valve }[key];
     if (key === "zone") return { ...base, state: "heat", attributes: { current_temperature: room.temp, temperature: room.target, hvac_action: room.action, min_temp: 5, max_temp: 30 } };
     if (key === "problem") return { ...base, state: room.reasons.length ? "on" : "off", attributes: { reasons: room.reasons } };
     return { ...base, state: value === null ? "unknown" : String(value) };
   };
+  const circuitState = (circuit, key) => {
+    const base = { last_updated: String(Date.now()), attributes: {} };
+    if (key === "circuit_setpoint") return { ...base, state: String(circuit.setpoint), attributes: { valve_setpoint: circuit.valve, highest_duty: circuit.highest, neediest_room: circuit.neediest, room_devices: circuit.rooms } };
+    if (key === "circuit_problem") return { ...base, state: circuit.problem ? "on" : "off", attributes: { reasons: [] } };
+    const value = { circuit_mode: circuit.mode, circuit_water: circuit.water, circuit_status: circuit.status, circuit_writes: circuit.writes }[key];
+    return { ...base, state: String(value) };
+  };
+  const sourceState = (key) => {
+    const base = { last_updated: String(Date.now()), attributes: {} };
+    if (key === "heat_pump_target") return { ...base, state: String(SOURCE.target), attributes: { need: SOURCE.need, margin: SOURCE.margin, buffer_top: SOURCE.buffer, hot_water: SOURCE.hotWater } };
+    if (key === "fire") return { ...base, state: SOURCE.fire, attributes: { jacket_temperature: SOURCE.jacket, pump: true } };
+    if (key === "heat_source_problem") return { ...base, state: SOURCE.problem ? "on" : "off", attributes: { reasons: [] } };
+    const value = { heat_source_mode: SOURCE.mode, heat_source_status: SOURCE.status, heat_source_writes: SOURCE.writes }[key];
+    return { ...base, state: String(value) };
+  };
   const panel = document.getElementById("panel");
   let rooms = ROOMS;
+  let circuits = CIRCUITS;
   const build = () => {
     const hass = { states: {}, entities: {}, devices: {}, areas: {}, locale: { language: "en" } };
+    const addDevice = (id, name, keys, state) => {
+      hass.devices[id] = { name, area_id: "" };
+      for (const [key, domain] of Object.entries(keys)) {
+        const entityId = `${domain}.${id}_${key}`;
+        hass.entities[entityId] = { entity_id: entityId, device_id: id, platform: "what_the_heat", translation_key: key };
+        hass.states[entityId] = state(key);
+      }
+    };
+    if (rooms.length) addDevice("heat_source", "Heat source", SOURCE_KEYS, sourceState);
+    for (const circuit of circuits) addDevice(circuit.id, circuit.name, CIRCUIT_KEYS, (key) => circuitState(circuit, key));
     for (const room of rooms) {
       hass.devices[room.id] = { name: room.name, area_id: room.area };
       if (room.area) hass.areas[room.area] = { name: room.area };
@@ -90,6 +131,7 @@
   };
   document.getElementById("empty").onclick = () => {
     rooms = rooms.length ? [] : ROOMS;
+    circuits = circuits.length ? [] : CIRCUITS;
     panel.hass = build();
   };
 </script>

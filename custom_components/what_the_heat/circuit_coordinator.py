@@ -1,0 +1,220 @@
+"""Connects a circuit runner to Home Assistant: the mixing valve's sensor and setpoint, and its rooms."""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from datetime import timedelta
+from typing import TYPE_CHECKING, Any
+
+import voluptuous as vol
+from homeassistant.components import persistent_notification
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.storage import Store
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.util import dt as dt_util
+
+from .const import (
+    CONF_MAX_SETPOINT,
+    CONF_MIN_SETPOINT,
+    CONF_ROOMS,
+    CONF_SETPOINT_ENTITY,
+    CONF_SUPPLY_ENTITY,
+    DEFAULT_MIN_SETPOINT,
+    DOMAIN,
+    MAX_WATER_TEMPERATURE,
+    SAVE_INTERVAL_S,
+    STORAGE_VERSION,
+    UPDATE_INTERVAL_S,
+    is_circuit_entry,
+    is_room_entry,
+)
+from .coordinator import available_state, merged_config, read_number
+from .core.circuit import NOT_FOLLOWING, CircuitConfig, CircuitRunner, CircuitStep, RoomDemand
+from .core.runner import Mode
+from .core.zone import ZoneStatus
+from .settings import GlobalSettings
+
+if TYPE_CHECKING:
+    from homeassistant.config_entries import ConfigEntry
+
+LOGGER = logging.getLogger(__package__)
+
+
+@dataclass(frozen=True)
+class CircuitData:
+    """The latest state of a circuit, for the entities and the rooms on it."""
+
+    step: CircuitStep
+    supply: float | None  # the latest measurement, unsmoothed
+    rooms: tuple[str, ...]  # the configuration entries of the rooms on the circuit
+    room_devices: tuple[str, ...]  # their devices, for the sidebar page
+
+
+def circuit_rooms(entry: ConfigEntry) -> list[str]:
+    """Return the configuration entries of the rooms on a circuit."""
+    return list(merged_config(entry).get(CONF_ROOMS) or [])
+
+
+def circuit_of_room(hass: HomeAssistant, room_entry_id: str) -> CircuitCoordinator | None:
+    """Return the running circuit a room is on, if any."""
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        if is_circuit_entry(entry) and entry.state is ConfigEntryState.LOADED and room_entry_id in circuit_rooms(entry):
+            return entry.runtime_data
+    return None
+
+
+def running_circuits(hass: HomeAssistant) -> list[CircuitCoordinator]:
+    """Return the circuits that are running."""
+    return [
+        entry.runtime_data
+        for entry in hass.config_entries.async_entries(DOMAIN)
+        if is_circuit_entry(entry) and entry.state is ConfigEntryState.LOADED
+    ]
+
+
+class CircuitCoordinator(DataUpdateCoordinator[CircuitData]):
+    """Runs one circuit every minute. Failures are logged and retried, never raised."""
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry, settings: GlobalSettings) -> None:
+        super().__init__(
+            hass,
+            LOGGER,
+            config_entry=entry,
+            name=entry.title,
+            update_interval=timedelta(seconds=UPDATE_INTERVAL_S),
+        )
+        config = merged_config(entry)
+        self._supply_entity: str = config[CONF_SUPPLY_ENTITY]
+        self._setpoint_entity: str | None = config.get(CONF_SETPOINT_ENTITY) or None
+        self._rooms = tuple(config.get(CONF_ROOMS) or [])
+        self._settings = settings
+        highest = min(float(config.get(CONF_MAX_SETPOINT) or MAX_WATER_TEMPERATURE), MAX_WATER_TEMPERATURE)
+        lowest = min(float(config.get(CONF_MIN_SETPOINT) or DEFAULT_MIN_SETPOINT), highest)
+        self.circuit_config = CircuitConfig(min_setpoint=lowest, max_setpoint=highest)
+        self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}")
+        self.runner: CircuitRunner
+        self._last_save_s = dt_util.utcnow().timestamp()
+        self._notified = False
+
+    async def async_load(self) -> None:
+        """Restore the state saved before a restart."""
+        stored = (await self._store.async_load() or {}).get("runner", {})
+        self.runner = CircuitRunner(
+            self.circuit_config,
+            Mode(stored.get("mode", Mode.ACTIVE.value)),
+            setpoint=stored.get("setpoint"),
+            writes=stored.get("writes", 0),
+        )
+
+    def snapshot(self) -> dict[str, Any]:
+        """Return everything worth keeping across a restart."""
+        return {"runner": self.runner.snapshot()}
+
+    def _demands(self) -> list[RoomDemand]:
+        demands = []
+        for entry_id in self._rooms:
+            entry = self.hass.config_entries.async_get_entry(entry_id)
+            if entry is None or not is_room_entry(entry) or entry.state is not ConfigEntryState.LOADED:
+                continue
+            data = entry.runtime_data.data
+            if data is None or data.step.mode is Mode.HANDBACK:
+                continue
+            decision = data.step.decision
+            if decision.status is not ZoneStatus.NORMAL or decision.temperature is None:
+                continue
+            demands.append(RoomDemand(entry.title, decision.duty, entry.runtime_data.runner.target - decision.temperature))
+        return demands
+
+    def _room_devices(self) -> tuple[str, ...]:
+        registry = dr.async_get(self.hass)
+        return tuple(
+            device.id for entry_id in self._rooms for device in dr.async_entries_for_config_entry(registry, entry_id)
+        )
+
+    async def _async_update_data(self) -> CircuitData:
+        now_s = dt_util.utcnow().timestamp()
+        supply = read_number(self.hass, self._supply_entity)
+        setpoint_state = available_state(self.hass, self._setpoint_entity)
+        actual = read_number(self.hass, self._setpoint_entity)
+        attributes = setpoint_state.attributes if setpoint_state is not None else {}
+        step = self.runner.step(
+            now_s,
+            self._demands(),
+            supply,
+            actual,
+            device_min=_float(attributes.get("min")),
+            # The highest water temperature of the shared settings applies at once when it changes.
+            device_max=min(self._settings.max_water, _float(attributes.get("max")) or MAX_WATER_TEMPERATURE),
+        )
+        LOGGER.debug(
+            "%s: mode=%s status=%s supply=%s water=%s actual=%s setpoint=%s highest=%s (%s) below=%s command=%s",
+            self._supply_entity,
+            step.mode.value,
+            step.status.value,
+            supply,
+            step.water,
+            actual,
+            step.setpoint,
+            step.highest_duty,
+            step.neediest,
+            step.below,
+            step.command,
+        )
+        if step.command is not None and self._setpoint_entity is not None:
+            await self._async_write(step.command)
+        self._update_notification(NOT_FOLLOWING in step.problems)
+        if now_s - self._last_save_s >= SAVE_INTERVAL_S:
+            self._last_save_s = now_s
+            self._store.async_delay_save(self.snapshot, 1)
+        return CircuitData(step, supply, self._rooms, self._room_devices())
+
+    async def _async_write(self, value: float) -> None:
+        entity_id = self._setpoint_entity
+        assert entity_id is not None
+        domain = entity_id.split(".", 1)[0]
+        LOGGER.info("%s: set_value %s", entity_id, value)
+        try:
+            await self.hass.services.async_call(domain, "set_value", {ATTR_ENTITY_ID: entity_id, "value": value}, blocking=True)
+        except (HomeAssistantError, ValueError, vol.Invalid) as err:
+            # The next steps see that the valve did not change, and send it again.
+            LOGGER.warning("Command to %s failed: %s", entity_id, err)
+
+    def _update_notification(self, not_following: bool) -> None:
+        if not_following == self._notified:
+            return
+        self._notified = not_following
+        notification_id = f"{DOMAIN}_{self.config_entry.entry_id}"
+        if not not_following:
+            persistent_notification.async_dismiss(self.hass, notification_id)
+            return
+        LOGGER.warning("%s does not take the setpoint", self._setpoint_entity)
+        persistent_notification.async_create(
+            self.hass,
+            "The mixing valve is not taking the setpoint.",
+            title=f"What the Heat: {self.config_entry.title}",
+            notification_id=notification_id,
+        )
+
+    async def async_set_mode(self, mode: Mode) -> None:
+        """Change who is in charge of the mixing valve, and act on it right away."""
+        LOGGER.info("%s: mode %s -> %s", self.config_entry.title, self.runner.mode.value, mode.value)
+        self.runner.set_mode(mode)
+        await self.async_refresh()
+        await self._store.async_save(self.snapshot())
+
+    async def async_release(self) -> None:
+        """Stop controlling the mixing valve, which keeps its setpoint."""
+        await self._store.async_save(self.snapshot())
+        persistent_notification.async_dismiss(self.hass, f"{DOMAIN}_{self.config_entry.entry_id}")
+
+
+def _float(value: Any) -> float | None:
+    try:
+        return None if value is None else float(value)
+    except (TypeError, ValueError):
+        return None

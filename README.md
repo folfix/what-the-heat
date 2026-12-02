@@ -2,12 +2,13 @@
 
 Makes water-based underfloor heating work like PWM, to eliminate the delay.
 
-A Home Assistant custom integration that keeps each room at its target temperature with the smallest possible deviation, using loops that stay open for as long as possible at a low, fixed water temperature. Requires Home Assistant 2026.11 or newer.
+A Home Assistant custom integration that keeps each room at its target temperature with the smallest possible deviation, using loops that stay open for as long as possible at the lowest water temperature that still keeps up. Requires Home Assistant 2026.11 or newer.
 
 - **Per-room control:** a duty cycle applied through ordinary thermostat setpoints.
 - **No floor sensors:** floor temperature is never needed.
-- **No heat source control:** the water temperature is fixed by the mixing valves. The integration only needs to know its value.
-- **Learning:** each room's steady demand and, with a PV installation as the sun signal, what the sun does to it at each hour. Losses and recurring gains are planned.
+- **Circuits and the heat pump, optional:** each floor circuit gets the lowest mixing valve setpoint at which its neediest room keeps up, and the heat pump the water the circuits need plus a learned margin. No water warmer than the highest allowed temperature, at most 38 °C, is ever asked for.
+- **Fireplace, optional:** a fireplace with a water jacket is recognised as it burns. The heat pump waits while the fire covers the need, and the room it warms learns to close earlier.
+- **Learning:** each room's steady demand and, with a PV installation as the sun signal, what the sun does to it at each hour, what the weather and a fire do to it. Losses and recurring gains are planned.
 
 ## How it works
 
@@ -25,6 +26,8 @@ If everything stops, the thermostat keeps its last setpoint and holds the room n
 
 ### Modes
 
+A circuit and the heat source have the same three modes, for the mixing valve and the heat pump.
+
 | Mode | What it does | Writes to the thermostat |
 |---|---|---|
 | **Observe** | Calculates and measures only. Useful as a baseline. | Never, apart from returning the target once when leaving Active |
@@ -35,24 +38,36 @@ A room's mode is changed with its **Mode** entity, or with the preset of its the
 
 ### Shared settings
 
-The first time the integration is added, it asks for the outdoor and PV sensors shared by all rooms, and then each room is added with **Add entry**. These rarely change, so they are kept apart from the rooms: change them with **Configure** on the **Shared settings** entry of the integration. Without that entry the rooms use no sensors.
-
-### Water temperature
-
-This is one setting for all rooms, by default 30 °C. Set it to what the mixing valves are set to, on the **What the Heat** page or with the service `what_the_heat.set_water_temperature`. It may change over time, so unlike the sensors it is not part of the Shared settings.
-
-It only tells the controller what the temperature is: hot water delivers more heat in the same time, so the same demand needs a shorter opening. Nothing is read from or written to the mixing valves, the buffer or the heat pump.
-
-Keep it within about 2 °C of the real value. In simulation that barely changes the results, while at 4 °C some rooms get clearly worse.
-
-If a room stays at 100% and below its target, the water cannot deliver enough heat for it. The integration cannot fix that, so the temperature has to be raised by hand, on the valves and in the setting.
-
-### Outdoor and PV sensors
-
-These are the Shared settings. Neither is required.
+The first time the integration is added, it asks for the settings shared by all rooms. After that, **Add entry** asks whether to add a room or a circuit. The shared settings rarely change, so they are kept apart from the rooms: change them with **Configure** on the **Shared settings** entry of the integration. Without that entry the rooms use no sensors. None of them is required.
 
 - **Outdoor temperature:** preferably in the shade. It drives the weather correction described below.
 - **PV power:** the current power of a PV installation, in W or kW. It is the sun signal described below. Use one read locally, since a cloud service may stop for hours.
+- **Heat pump:** its climate entity, with the **Highest water temperature**, 38 °C at most. See the heat source below.
+- **Buffer top temperature**, and a **Hot water heating sensor** that is on, or reads `tank`, while the heat pump heats domestic hot water.
+- **Fireplace water jacket temperature** and **Fireplace pump**.
+
+### Circuits
+
+A circuit is a mixing valve that sets the water for the floors of some rooms, usually one per floor. Add it with **Add entry**, with its supply temperature sensor, the number entity that sets the valve, its lowest and highest setpoint, and its rooms. A room chosen for one circuit leaves any other.
+
+- The rooms on a circuit get its measured supply temperature, so their open time matches the water they really get.
+- The setpoint goes up 1 °C when a room has been fully open and below its target for an hour, and down 1 °C when no room has needed 70% opening for 3 hours. So the neediest room stays open most of the time, at the lowest water that keeps up.
+- When the water stays more than 1 °C below the setpoint, the source cannot deliver it. The circuit then waits, and the heat source raises its margin.
+- Nothing is decided from the valve's opening, only from temperatures. Without a setpoint entity the circuit only measures.
+
+In simulation, with assumed rooms sharing one circuit, this held the rooms better than any fixed setpoint tried, at a lower mean water temperature than fixed 35 °C. It has not yet been measured in a real house.
+
+### Heat source
+
+With a heat pump set, the integration switches it to heat mode and asks for the highest setpoint of the circuits plus a margin. The margin starts at 3 °C, grows when a circuit falls short and shrinks when none does for 6 hours, never while hot water is being heated. The temperature asked for never exceeds the highest water temperature, which protects the floors.
+
+While the fireplace burns and the buffer is already warmer than the circuits need, the heat pump is asked for its lowest temperature, so that the fire does the work. It gets its target back when the buffer cools, and waits an hour before handing over to the fire again.
+
+When the integration stops, on every restart too, in hand back mode, and when no circuit has needed anything for 30 minutes, the heat pump goes back to its own auto mode, its weather curve. If Home Assistant fails without stopping, the heat pump keeps its last water temperature.
+
+### Water temperature for rooms on no circuit
+
+One setting, by default 30 °C, on the **What the Heat** page or with the service `what_the_heat.set_water_temperature`. Set it to what the mixing valves of those rooms are set to. It only tells the controller what the temperature is: hot water delivers more heat in the same time, so the same demand needs a shorter opening. Keep it within about 2 °C of the real value.
 
 ### What a room learns so far
 
@@ -62,7 +77,9 @@ These are the Shared settings. Neither is required.
 
 **The weather:** with an outdoor sensor set, each room adds heat when it is colder outside than usual, and takes some away when it is warmer. The usual temperature is the average over about the last day, which the steady demand already covers, so the correction only follows the swings around it: the night, the afternoon, a front. Each room learns how strongly it feels them from its own deviations, only while the sun does not shine, and a basement room learns that it hardly does. The correction starts after a day of readings, and stops if the sensor is silent for 2 hours. The **Outdoor correction** sensor shows it now. In simulated rooms without sun it cut the typical deviation by about a fifth. It has not yet been measured in a real room.
 
-The **Reset learning** button on a room's device page clears all three when something unusual has misled the controller. The mode, the target and the daily measurements stay. The room needs time to learn again, so expect a temporary dip while the valve stays closed for longer. In simulated rooms the lowest temperature fell by 0.5 to 1.5 °C in most cases, and the room spent up to about half a day outside ±0.3 °C, or about 2.5 days in the slowest case.
+**A fire:** with a fireplace set, the fire counts as burning while its pump runs, or while the water jacket warms quickly. Each room in Active mode learns from its own deviation during fires how much less heat it needs then, and takes that off while the fire burns. It never opens a valve, and a room the fire does not reach learns nothing. The sun and the weather learn nothing during a fire and for 2 hours after it. The **Fire correction** sensor shows it now.
+
+The **Reset learning** button on a room's device page clears all of these when something unusual has misled the controller. The mode, the target and the daily measurements stay. The room needs time to learn again, so expect a temporary dip while the valve stays closed for longer. In simulated rooms the lowest temperature fell by 0.5 to 1.5 °C in most cases, and the room spent up to about half a day outside ±0.3 °C, or about 2.5 days in the slowest case.
 
 ### Not there yet
 
@@ -70,15 +87,15 @@ Prediction from the weather forecast and the rest of per-room learning, such as 
 
 ### Where to see it
 
-- **Sidebar:** the **What the Heat** page shows all rooms as tiles, where you can change each room's target and the water temperature, and see what each room has learned.
+- **Sidebar:** the **What the Heat** page shows the heat source, then each circuit with its rooms as tiles, where you can change each room's target and see what each room has learned. Rooms on no circuit come last, with the water temperature setting.
 - **Dashboards:** each room has a thermostat entity for a regular tile or thermostat card, along with separate sensors.
-- **Full report:** the **Download full report** button at the bottom of the **What the Heat** page saves one JSON file with the last 7 days of all rooms: the recorded history of the thermostats, the outdoor and PV sensors and the rooms' own entities, everything each room has learned, the daily rows with what each room had learned at the end of each day, and the shared settings. Any other entities chosen under **Other entities in the full report** in the Shared settings, such as window sensors or a computer's power, go in too. It holds your entity names and room titles, so keep it private.
+- **Full report:** the **Download full report** button at the bottom of the **What the Heat** page saves one JSON file with the last 7 days of all rooms: the recorded history of the thermostats, the outdoor and PV sensors, the circuits, the buffer, the fireplace and the heat pump, and the integration's own entities, everything each room has learned, the daily rows with what each room had learned at the end of each day, and the shared settings. Any other entities chosen under **Other entities in the full report** in the Shared settings, such as window sensors or a computer's power, go in too. It holds your entity names and room titles, so keep it private.
 - **Diagnostics:** the file you can download on a room's device page contains its settings, what it has learned and one row per day.
 - **Logs:** see the [pilot test guide](docs/pilot-test.md).
 
 ## Status
 
-Early development, ready for a first test on one room. So far it has PI control and valve cycles, and it learns each room's steady demand and, with PV, what the sun does to it. Prediction from the weather forecast is not there yet. It runs on a real thermostat in a first test, and has otherwise been tested against simulated rooms and a stand-in thermostat. Figures in the specification come from simulations with assumed room data and have not been verified in a real house.
+Early development. It has PI control and valve cycles, learns each room's steady demand, what the sun, the weather and a fire do to it, and controls circuits and a heat pump. Prediction from the weather forecast is not there yet. It runs on a real thermostat in a first test, and has otherwise been tested against simulated rooms and a stand-in thermostat. Figures in the specification come from simulations with assumed room data and have not been verified in a real house.
 
 - [Pilot test](docs/pilot-test.md): installation and how to run the test.
 - [Specification](docs/specification.md): requirements, architecture, parameters, simulation results and the roadmap.
@@ -101,6 +118,10 @@ python -m tests.simulation.sun
 
 ```bash
 python -m tests.simulation.outdoor
+```
+
+```bash
+python -m tests.simulation.circuit
 ```
 
 The integration tests run against a real Home Assistant core and need Python 3.14 and the packages in `requirements_test.txt`:

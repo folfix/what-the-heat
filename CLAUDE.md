@@ -14,6 +14,7 @@ A Home Assistant custom integration for water-based underfloor heating. Requirem
 - Core and simulation tests: `python -m unittest discover -s tests -t .`
 - Pilot room comparison: `python -m tests.simulation.pilot`
 - Sun handling comparison: `python -m tests.simulation.sun`
+- Circuit comparison: `python -m tests.simulation.circuit`
 - Outdoor correction comparison: `python -m tests.simulation.outdoor`
 - Sidebar page with made-up rooms: run `python -m http.server 8765` in the repository root and open `/tests_ha/panel_preview.html`.
 - Integration tests on a real Home Assistant core: `python -m pytest` in an environment with `requirements_test.txt`. On Windows that environment also needs stand-ins for the Unix modules `fcntl` and `resource`.
@@ -21,11 +22,11 @@ A Home Assistant custom integration for water-based underfloor heating. Requirem
 ## Design constraints
 
 - There are no floor sensors and there will be none. Floor temperature must never be a required input.
-- The integration neither reads nor changes the buffer, the mixing valves or the heat pump. The water temperature is one global setting.
+- Each floor circuit sets its mixing valve from the demand of its rooms, and the heat source asks the heat pump for the water the circuits need. The heat pump runs in heat mode while controlled and goes back to its own auto mode when the integration stops or hands it back. No water temperature above the highest allowed one, 38 °C at most, is ever written. Rooms on no circuit use the global water temperature set on the sidebar page.
 - `custom_components/what_the_heat/__init__.py` must stay free of top-level Home Assistant imports, since importing the core runs it.
 - The control core has no Home Assistant imports and no third-party dependencies, so that it runs in the simulator and in unit tests. Decisions belong in the core, and the Home Assistant layer stays thin.
-- A new room starts in active mode. Observe mode never writes to a device.
-- The shared sensors live in the Shared settings entry and change only through Configure. The water temperature may change over time, so it is set on the sidebar page.
+- A new room or circuit starts in active mode, and so does the heat source. Observe mode never writes to a device.
+- The shared sensors, the heat pump, the buffer, the fireplace and the highest water temperature live in the Shared settings entry and change only through Configure. Each circuit is its own entry and lists its rooms. The global water temperature may change over time, so it is set on the sidebar page.
 - Thermostats are controlled through setpoints only. Do not rely on `hvac_mode: off`.
-- Nothing critical may depend on AccuWeather, since it is a cloud service.
+- Nothing critical may depend on a cloud service: AccuWeather, the eModul cloud of the mixing valves or SmartThings for the heat pump. Every value written must be safe to stay if the service stops, and without readings the integration falls back to what it knows locally.
 - Simulation results compare options. Do not present them as predictions for the real house.

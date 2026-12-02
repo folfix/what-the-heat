@@ -2,6 +2,24 @@
 
 Each version is also a GitHub release with the same notes, which Home Assistant shows when it offers the update.
 
+## 0.12.0
+
+- **Circuits.** **Add entry** now asks whether to add a room or a circuit. A circuit is a mixing valve with its supply temperature sensor, the number entity that sets it, its lowest and highest setpoint, and the rooms on it. A room chosen for one circuit leaves any other.
+  - The rooms on a circuit use its measured supply temperature instead of the setting on the page.
+  - The circuit looks for the lowest setpoint at which its neediest room keeps up: 1 °C up after a room has been fully open and below its target for an hour, 1 °C down after no room has needed 70% opening for 3 hours. It never decides from the valve's opening.
+  - Each circuit has a **Mode**, like a room. In observe mode it only calculates, and in hand back mode the valve keeps its own setpoint.
+- **Heat pump.** New in the Shared settings: the heat pump, the **Highest water temperature** (38 °C at most), the buffer top, and a sensor that shows when the heat pump heats hot water.
+  - The heat pump is switched to heat mode and asked for the warmest circuit setpoint plus a margin. The margin starts at 3 °C and learns from circuits that fall short.
+  - It goes back to auto mode, its own weather curve, when the integration stops (on every restart too), in hand back mode, or when no circuit needs anything.
+  - A new **Heat source** device shows the water asked for, its status and its mode.
+- **Fireplace.** New in the Shared settings: the water jacket temperature and the fireplace pump.
+  - A **Fire** sensor shows when it burns.
+  - While it burns and the buffer is already warm enough, the heat pump is asked for its lowest temperature, so that the fire does the work.
+  - Each room learns how much less heat it needs during a fire. The new **Fire correction** sensor shows it.
+  - The sun and the weather learn nothing during a fire and for 2 hours after it.
+- The **What the Heat** page shows the heat source at the top, then each circuit with its rooms. Rooms on no circuit come last, with the water temperature setting.
+- The full report also holds the circuits, the heat source, the buffer, the fireplace and the heat pump.
+
 ## 0.11.1
 
 - **Valve requested** is no longer listed under Security on Home Assistant's area pages, next to doors and windows. It still shows Open and Closed.

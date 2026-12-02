@@ -5,8 +5,10 @@ from __future__ import annotations
 from typing import Any
 
 DOMAIN = "what_the_heat"
-VERSION = "0.11.1"
+VERSION = "0.12.0"
 PLATFORMS = ["binary_sensor", "button", "climate", "number", "select", "sensor"]
+# The shared settings and each circuit have fewer entities than a room.
+SHARED_PLATFORMS = ["binary_sensor", "select", "sensor"]
 
 CONF_THERMOSTAT = "thermostat"
 CONF_TARGET = "target"
@@ -18,6 +20,32 @@ CONF_OUTDOOR_ENTITY = "outdoor_entity"
 CONF_PV_ENTITY = "pv_entity"
 # Any other entities whose history the full report should hold, such as window sensors.
 CONF_REPORT_ENTITIES = "report_entities"
+# The heat source, in the shared settings: the buffer, the heat pump and a fireplace.
+CONF_BUFFER_ENTITY = "buffer_top_entity"
+CONF_HEAT_PUMP_ENTITY = "heat_pump_entity"
+CONF_HOT_WATER_ENTITY = "hot_water_entity"
+CONF_FIREPLACE_ENTITY = "fireplace_entity"
+CONF_FIREPLACE_PUMP_ENTITY = "fireplace_pump_entity"
+CONF_MAX_WATER = "max_water_temperature"
+# A circuit: a mixing valve with the rooms on it.
+CONF_KIND = "kind"
+KIND_CIRCUIT = "circuit"
+CONF_SUPPLY_ENTITY = "supply_entity"
+CONF_SETPOINT_ENTITY = "setpoint_entity"
+CONF_MIN_SETPOINT = "min_setpoint"
+CONF_MAX_SETPOINT = "max_setpoint"
+CONF_ROOMS = "rooms"
+# The single-entity settings that follow a renamed entity ID.
+SHARED_ENTITY_KEYS = (
+    CONF_OUTDOOR_ENTITY,
+    CONF_PV_ENTITY,
+    CONF_BUFFER_ENTITY,
+    CONF_HEAT_PUMP_ENTITY,
+    CONF_HOT_WATER_ENTITY,
+    CONF_FIREPLACE_ENTITY,
+    CONF_FIREPLACE_PUMP_ENTITY,
+)
+CIRCUIT_ENTITY_KEYS = (CONF_SUPPLY_ENTITY, CONF_SETPOINT_ENTITY)
 SETTINGS_ID = "shared_settings"
 # Home Assistant lists entries by title, and the gear sorts before letters and digits.
 SETTINGS_TITLE = "⚙ Shared settings"
@@ -32,7 +60,12 @@ TARGET_STEP = 0.5
 
 DEFAULT_WATER_TEMPERATURE = 30.0
 MIN_WATER_TEMPERATURE = 20.0
+# Underfloor heating never gets warmer water than this, whatever is configured.
 MAX_WATER_TEMPERATURE = 38.0
+DEFAULT_MIN_SETPOINT = 25.0
+# States of the hot water entity that mean the heat pump is heating domestic hot water,
+# such as a three-way valve sensor that reads tank.
+HOT_WATER_STATES = ("on", "tank")
 SERVICE_SET_WATER_TEMPERATURE = "set_water_temperature"
 
 UPDATE_INTERVAL_S = 60
@@ -44,3 +77,13 @@ SAVE_INTERVAL_S = 300
 def is_settings_entry(entry: Any) -> bool:
     """Return whether a configuration entry holds the shared settings rather than a room."""
     return entry.unique_id == SETTINGS_ID
+
+
+def is_circuit_entry(entry: Any) -> bool:
+    """Return whether a configuration entry is a circuit."""
+    return entry.data.get(CONF_KIND) == KIND_CIRCUIT
+
+
+def is_room_entry(entry: Any) -> bool:
+    """Return whether a configuration entry is a room."""
+    return not is_settings_entry(entry) and not is_circuit_entry(entry)

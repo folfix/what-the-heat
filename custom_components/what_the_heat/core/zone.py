@@ -51,6 +51,7 @@ class ZoneDecision:
     learning: bool = False
     sun: float = 0.0  # change of the duty caused by the sun, in percent, never positive
     outdoor: float = 0.0  # change of the duty caused by the outdoor temperature, in percent
+    fire: float = 0.0  # change of the duty caused by a burning fire, in percent, never positive
 
 
 class ZoneController:
@@ -80,6 +81,7 @@ class ZoneController:
         self._duty = 0.0
         self._sun = 0.0
         self._outdoor = 0.0
+        self._fire = 0.0
 
     @property
     def target(self) -> float:
@@ -137,11 +139,13 @@ class ZoneController:
         water_temperature: float | None = None,
         sun: float = 0.0,
         outdoor: float = 0.0,
+        fire: float = 0.0,
     ) -> ZoneDecision:
         """Advance the controller and return its decision.
 
-        `sun` and `outdoor` are learned changes of the controller output, in the same
-        percent as the integral: less heat for the sun, and more or less for the weather.
+        `sun`, `outdoor` and `fire` are learned changes of the controller output, in the same
+        percent as the integral: less heat for the sun and for a burning fire, and more or
+        less for the weather.
         """
         config = self._config
         dt_s = 0.0 if self._last_step_s is None else now_s - self._last_step_s
@@ -158,7 +162,7 @@ class ZoneController:
         output = self._pid.update(
             error,
             min(dt_s, config.max_integration_step_s) if in_control else 0.0,
-            sun + outdoor,
+            sun + outdoor + fire,
             scale,
         )
 
@@ -167,7 +171,8 @@ class ZoneController:
 
         steady = output.proportional + output.integral
         self._duty = output.duty
-        self._sun = output.duty - duty(steady + outdoor)
+        self._sun = output.duty - duty(steady + outdoor + fire)
+        self._fire = duty(steady + outdoor + fire) - duty(steady + outdoor)
         self._outdoor = duty(steady + outdoor) - duty(steady)
         return replace(self._drive(now_s, ZoneStatus.NORMAL), learning=output.integrating)
 
@@ -185,7 +190,15 @@ class ZoneController:
         is_open = self._cycle.step(now_s, self._duty)
         setpoint = open_setpoint(self._target, self._valve) if is_open else closed_setpoint(self._target, self._valve)
         return ZoneDecision(
-            status, setpoint, is_open, self._duty, self._filter.value, self._pid.integral, sun=self._sun, outdoor=self._outdoor
+            status,
+            setpoint,
+            is_open,
+            self._duty,
+            self._filter.value,
+            self._pid.integral,
+            sun=self._sun,
+            outdoor=self._outdoor,
+            fire=self._fire,
         )
 
     def _handback(self, status: ZoneStatus) -> ZoneDecision:

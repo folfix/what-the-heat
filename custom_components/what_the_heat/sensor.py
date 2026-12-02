@@ -1,4 +1,4 @@
-"""Sensors showing what a room's controller is doing, and how well it works."""
+"""Sensors showing what the controllers of a room, a circuit and the heat source are doing."""
 
 from __future__ import annotations
 
@@ -18,10 +18,14 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN
+from .circuit_coordinator import CircuitCoordinator, CircuitData
+from .const import DOMAIN, is_circuit_entry, is_settings_entry
 from .coordinator import ZoneCoordinator, ZoneData
+from .core.circuit import CircuitStatus
+from .core.heat_source import HeatSourceStatus
 from .core.zone import ZoneStatus
-from .entity import ZoneEntity
+from .entity import CircuitEntity, HouseEntity, ZoneEntity
+from .house import HouseCoordinator, HouseData
 
 
 def _today(key: str) -> Callable[[ZoneData], Any]:
@@ -53,6 +57,10 @@ def _sun_attributes(data: ZoneData) -> dict[str, Any]:
         "sunny_days": learned.sunny_days,
         "active": learned.sun_active,
     }
+
+
+def _fire_attributes(data: ZoneData) -> dict[str, Any]:
+    return {"burning": data.fire, "weight": round(data.learned.fire_weight, 1)}
 
 
 def _outdoor_attributes(data: ZoneData) -> dict[str, Any]:
@@ -143,6 +151,14 @@ SENSORS = (
         attributes=_outdoor_attributes,
     ),
     ZoneSensorDescription(
+        key="fire_correction",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+        value=lambda data: None if data.fire is None else data.step.decision.fire,
+        attributes=_fire_attributes,
+    ),
+    ZoneSensorDescription(
         key="integral",
         entity_category=EntityCategory.DIAGNOSTIC,
         native_unit_of_measurement=PERCENTAGE,
@@ -157,6 +173,7 @@ SENSORS = (
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         state_class=SensorStateClass.MEASUREMENT,
         value=lambda data: data.water,
+        attributes=lambda data: {"circuit": data.circuit},
     ),
     ZoneSensorDescription(
         key="setpoint_writes",
@@ -173,12 +190,117 @@ SENSORS = (
 )
 
 
+@dataclass(frozen=True, kw_only=True)
+class CircuitSensorDescription(SensorEntityDescription):
+    """A circuit's sensor and how to get its value."""
+
+    value: Callable[[CircuitData], Any]
+    attributes: Callable[[CircuitData], dict[str, Any]] | None = None
+
+
+def _circuit_attributes(data: CircuitData) -> dict[str, Any]:
+    step = data.step
+    return {
+        "valve_setpoint": step.actual,
+        "highest_duty": None if step.highest_duty is None else round(step.highest_duty, 1),
+        "neediest_room": step.neediest,
+        "room_devices": list(data.room_devices),
+    }
+
+
+CIRCUIT_SENSORS = (
+    CircuitSensorDescription(
+        key="circuit_setpoint",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+        value=lambda data: data.step.setpoint,
+        attributes=_circuit_attributes,
+    ),
+    CircuitSensorDescription(
+        key="circuit_water",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        value=lambda data: data.step.water,
+        attributes=lambda data: {"measured": data.supply},
+    ),
+    CircuitSensorDescription(
+        key="circuit_status",
+        device_class=SensorDeviceClass.ENUM,
+        options=[status.value for status in CircuitStatus],
+        value=lambda data: data.step.status.value,
+    ),
+    CircuitSensorDescription(
+        key="circuit_writes",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        value=lambda data: data.step.writes,
+    ),
+)
+
+
+@dataclass(frozen=True, kw_only=True)
+class HouseSensorDescription(SensorEntityDescription):
+    """A sensor of the heat source and how to get its value."""
+
+    value: Callable[[HouseData], Any]
+    attributes: Callable[[HouseData], dict[str, Any]] | None = None
+
+
+def _heat_pump_attributes(data: HouseData) -> dict[str, Any]:
+    step, reading = data.step, data.reading
+    return {
+        "need": None if step is None else step.need,
+        "margin": None if step is None else step.margin,
+        "buffer_top": data.buffer_top,
+        "hot_water": data.hot_water,
+        "heat_pump_mode": None if reading is None else reading.hvac_mode,
+        "heat_pump_setpoint": None if reading is None else reading.target,
+    }
+
+
+HOUSE_SENSORS = (
+    HouseSensorDescription(
+        key="heat_pump_target",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+        value=lambda data: None if data.step is None else data.step.target,
+        attributes=_heat_pump_attributes,
+    ),
+    HouseSensorDescription(
+        key="heat_source_status",
+        device_class=SensorDeviceClass.ENUM,
+        options=[status.value for status in HeatSourceStatus],
+        value=lambda data: None if data.step is None else data.step.status.value,
+    ),
+    HouseSensorDescription(
+        key="heat_source_writes",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        value=lambda data: None if data.step is None else data.step.writes,
+    ),
+)
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Add the sensors of a room, and remove one that older versions had."""
+    """Add the sensors of a room, a circuit or the heat source, and remove one that older versions had."""
+    if is_settings_entry(entry):
+        house: HouseCoordinator = entry.runtime_data
+        if house.has_heat_pump:
+            async_add_entities(HouseSensor(house, description) for description in HOUSE_SENSORS)
+        return
+    if is_circuit_entry(entry):
+        async_add_entities(CircuitSensor(entry.runtime_data, description) for description in CIRCUIT_SENSORS)
+        return
     registry = er.async_get(hass)
     old = registry.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_assumed_buffer_temperature")
     if old is not None:
@@ -192,6 +314,48 @@ class ZoneSensor(ZoneEntity, SensorEntity):
     entity_description: ZoneSensorDescription
 
     def __init__(self, coordinator: ZoneCoordinator, description: ZoneSensorDescription) -> None:
+        super().__init__(coordinator, description.key)
+        self.entity_description = description
+
+    @property
+    def native_value(self) -> Any:
+        """Return the current value."""
+        return self.entity_description.value(self.coordinator.data)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Return the details behind the value, if there are any."""
+        attributes = self.entity_description.attributes
+        return None if attributes is None else attributes(self.coordinator.data)
+
+
+class CircuitSensor(CircuitEntity, SensorEntity):
+    """A value read from the circuit's latest state."""
+
+    entity_description: CircuitSensorDescription
+
+    def __init__(self, coordinator: CircuitCoordinator, description: CircuitSensorDescription) -> None:
+        super().__init__(coordinator, description.key)
+        self.entity_description = description
+
+    @property
+    def native_value(self) -> Any:
+        """Return the current value."""
+        return self.entity_description.value(self.coordinator.data)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Return the details behind the value, if there are any."""
+        attributes = self.entity_description.attributes
+        return None if attributes is None else attributes(self.coordinator.data)
+
+
+class HouseSensor(HouseEntity, SensorEntity):
+    """A value read from the heat source's latest state."""
+
+    entity_description: HouseSensorDescription
+
+    def __init__(self, coordinator: HouseCoordinator, description: HouseSensorDescription) -> None:
         super().__init__(coordinator, description.key)
         self.entity_description = description
 

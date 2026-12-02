@@ -1,4 +1,4 @@
-// Sidebar overview of all rooms. Plain JavaScript with no build step.
+// Sidebar overview of the heat source, the circuits and their rooms. Plain JavaScript with no build step.
 // It uses only what Home Assistant passes to a panel: entity states, the entity and device
 // registries, and service calls.
 
@@ -15,6 +15,25 @@
     thermostat_not_following: "The thermostat is not following commands.",
     thermostat_cannot_heat: "The thermostat cannot heat. Check its summer mode.",
     readings_missing: "Room temperature readings are missing.",
+  };
+  const CIRCUIT_MODE_NOTES = {
+    observe: "Observe mode: calculating only. Nothing is written to the mixing valve.",
+    handback: "Hand back mode: the mixing valve keeps its own setpoint.",
+  };
+  const CIRCUIT_STATUS = {
+    normal: ["", "Normal"],
+    below_setpoint: ["warn", "Water below setpoint"],
+    no_readings: ["warn", "No readings"],
+  };
+  const SOURCE_MODE_NOTES = {
+    observe: "Observe mode: calculating only. Nothing is written to the heat pump.",
+    handback: "Hand back mode: the heat pump runs on its own curve.",
+  };
+  const SOURCE_STATUS = {
+    normal: ["heating", "Following the circuits"],
+    fire: ["fire", "Fire covers the need"],
+    at_limit: ["warn", "At the highest water temperature"],
+    handed_back: ["", "On its own curve"],
   };
   const WATER_MIN = 20;
   const WATER_MAX = 38;
@@ -75,6 +94,17 @@
     }
     .chip::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
     .chip.heating { color: var(--state-climate-heat-color, #d9650a); }
+    .chip.fire { color: var(--error-color, #db4437); }
+    .chip.warn { color: var(--warning-color, #b35a00); }
+    .source { display: flex; flex-direction: column; gap: 12px; padding: 16px; margin-bottom: 16px; }
+    .source.problem { border-color: var(--error-color, #db4437); }
+    .figures { display: flex; flex-wrap: wrap; gap: 8px 32px; }
+    .figures b { display: block; font-size: 20px; font-weight: 500; font-variant-numeric: tabular-nums; }
+    .figures span { display: block; font-size: 12px; color: var(--secondary-text-color, #666); }
+    .circuit { margin-bottom: 24px; }
+    .circuit-head { display: flex; flex-direction: column; gap: 12px; padding: 16px; margin-bottom: 12px; border-left: 4px solid var(--primary-color, #03a9f4); }
+    .circuit-head.problem { border-color: var(--error-color, #db4437); }
+    .group-title { margin: 0 0 12px; font-size: 14px; font-weight: 500; color: var(--secondary-text-color, #666); }
     .temps { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
     .current { font-size: 40px; font-weight: 300; line-height: 1; font-variant-numeric: tabular-nums; }
     .current small { font-size: 16px; color: var(--secondary-text-color, #666); }
@@ -146,6 +176,11 @@
     set route(_route) {}
 
     _rooms() {
+      return this._devices().filter((device) => device.entities.zone);
+    }
+
+    // The devices of this integration: rooms, circuits and the heat source.
+    _devices() {
       const rooms = new Map();
       for (const entity of Object.values(this._hass.entities || {})) {
         if (entity.platform !== PLATFORM || !entity.device_id || !entity.translation_key) continue;
@@ -167,6 +202,7 @@
     }
 
     _number(room, key, digits = 0) {
+      if (!room) return null;
       const state = this._state(room, key);
       if (!state || UNUSABLE.has(state.state)) return null;
       const value = Number(state.state);
@@ -181,21 +217,27 @@
 
     _update() {
       if (!this._hass) return;
-      const rooms = this._rooms();
+      const devices = this._devices();
       const signature = JSON.stringify(
-        rooms.map((room) => [room.name, room.area, Object.values(room.entities).map((id) => (this._hass.states[id] || {}).last_updated)]),
+        devices.map((device) => [device.name, device.area, Object.values(device.entities).map((id) => (this._hass.states[id] || {}).last_updated)]),
       );
       if (signature === this._signature) return;
       this._signature = signature;
-      this._render(rooms);
+      this._render(devices);
     }
 
-    _render(rooms) {
+    _render(devices) {
       const menu = customElements.get("ha-menu-button") ? "<ha-menu-button></ha-menu-button>" : "";
+      const rooms = devices.filter((device) => device.entities.zone);
+      const circuits = devices.filter((device) => device.entities.circuit_mode);
+      const source = devices.find((device) => device.entities.heat_source_mode || device.entities.fire);
+      const body = rooms.length || circuits.length
+        ? this._summary(rooms, circuits) + (source ? this._source(source) : "") + this._groups(rooms, circuits) + this._report()
+        : this._empty();
       this.shadowRoot.innerHTML = `
         <style>${STYLE}</style>
         <header>${menu}<h1>What the Heat</h1>${VERSION ? `<span class="version">${escapeHtml(VERSION)}</span>` : ""}</header>
-        <main>${rooms.length ? this._summary(rooms) + `<div class="rooms">${rooms.map((room) => this._room(room)).join("")}</div>` + this._report() : this._empty()}</main>
+        <main>${body}</main>
       `;
       const button = this.shadowRoot.querySelector("ha-menu-button");
       if (button) {
@@ -205,7 +247,7 @@
     }
 
     _report() {
-      const note = this._reportNote || "The last 7 days in one file: thermostats, outdoor and PV history, and everything the rooms have learned.";
+      const note = this._reportNote || "The last 7 days in one file: thermostats, circuits, the heat source, outdoor and PV history, and everything learned.";
       const label = this._reportBusy ? "Preparing…" : "Download full report";
       return `<div class="card report"><span role="status">${escapeHtml(note)}</span><button data-action="report" ${this._reportBusy ? "disabled" : ""}>${label}</button></div>`;
     }
@@ -247,21 +289,122 @@
       return `<div class="card empty">No rooms yet. Add one under Settings → Devices &amp; services → Add integration → What the Heat.</div>`;
     }
 
-    _summary(rooms) {
+    // The rooms whose devices are listed by a circuit.
+    _placed(circuits) {
+      return new Set(circuits.flatMap((circuit) => ((this._state(circuit, "circuit_setpoint") || { attributes: {} }).attributes.room_devices || [])));
+    }
+
+    // Each circuit with its rooms, then the rooms on no circuit.
+    _groups(rooms, circuits) {
+      const placed = new Set();
+      const sections = circuits.map((circuit) => {
+        const ids = this._placed([circuit]);
+        const members = rooms.filter((room) => ids.has(room.id));
+        members.forEach((room) => placed.add(room.id));
+        const grid = members.length ? `<div class="rooms">${members.map((room) => this._room(room)).join("")}</div>` : "";
+        return `<section class="circuit" aria-label="${escapeHtml(circuit.name)}">${this._circuit(circuit, members)}${grid}</section>`;
+      });
+      const others = rooms.filter((room) => !placed.has(room.id));
+      if (others.length) {
+        const title = circuits.length ? `<h2 class="group-title">Rooms on no circuit</h2>` : "";
+        sections.push(`<section class="circuit">${title}<div class="rooms">${others.map((room) => this._room(room)).join("")}</div></section>`);
+      }
+      return sections.join("");
+    }
+
+    _figure(value, label) {
+      return `<div><b>${value}</b><span>${label}</span></div>`;
+    }
+
+    _circuit(circuit, members) {
+      const mode = (this._state(circuit, "circuit_mode") || {}).state || "active";
+      const status = (this._state(circuit, "circuit_status") || {}).state;
+      const chip = CIRCUIT_STATUS[status] || ["", "–"];
+      const setpoint = this._state(circuit, "circuit_setpoint");
+      const attributes = setpoint ? setpoint.attributes : {};
+      const problem = (this._state(circuit, "circuit_problem") || {}).state === "on";
+      const asked = this._number(circuit, "circuit_setpoint");
+      const water = this._number(circuit, "circuit_water", 1);
+      const valve = attributes.valve_setpoint;
+      const neediest = attributes.neediest_room;
+      const askedLabel = mode === "active" ? "Asked of the valve" : mode === "observe" ? "Would ask of the valve" : "Set on the valve";
+      const valveDiffers = mode === "active" && valve != null && setpoint && valve !== Number(setpoint.state);
+      const name = escapeHtml(circuit.name);
+      return `
+        <div class="card circuit-head ${problem ? "problem" : ""}">
+          <div class="top">
+            <div><h2>${name}</h2><div class="area">${members.length} ${members.length === 1 ? "room" : "rooms"}</div></div>
+            <span class="chip ${chip[0]}">${chip[1]}</span>
+          </div>
+          <div class="figures">
+            ${this._figure(asked === null ? "–" : `${asked} °C`, askedLabel)}
+            ${valveDiffers ? this._figure(`${this._format(valve, 0)} °C`, "Valve now") : ""}
+            ${this._figure(water === null ? "–" : `${water} °C`, "Water into the floors")}
+            ${this._figure(neediest ? `${this._format(attributes.highest_duty, 0)}%` : "–", neediest ? `Valve opening, ${escapeHtml(neediest)}` : "Neediest room")}
+          </div>
+          ${problem ? `<p class="problems" role="alert">The mixing valve is not taking the setpoint.</p>` : ""}
+          ${CIRCUIT_MODE_NOTES[mode] ? `<p class="note">${CIRCUIT_MODE_NOTES[mode]}</p>` : ""}
+          <div class="foot"><span>Writes ${this._number(circuit, "circuit_writes") ?? "–"}</span><a href="/config/devices/device/${encodeURIComponent(circuit.id)}">Details</a></div>
+        </div>`;
+    }
+
+    _source(source) {
+      const fire = this._state(source, "fire");
+      const target = this._state(source, "heat_pump_target");
+      const items = [];
+      let chip = "";
+      let note = "";
+      if (target) {
+        const mode = (this._state(source, "heat_source_mode") || {}).state || "active";
+        const status = (this._state(source, "heat_source_status") || {}).state;
+        const look = SOURCE_STATUS[status] || ["", "–"];
+        chip = `<span class="chip ${look[0]}">${look[1]}</span>`;
+        const attributes = target.attributes;
+        const asked = this._number(source, "heat_pump_target");
+        items.push(this._figure(asked === null ? "–" : `${asked} °C`, mode === "observe" ? "Would ask of the heat pump" : "Asked of the heat pump"));
+        if (attributes.buffer_top != null) items.push(this._figure(`${this._format(attributes.buffer_top, 1)} °C`, "Buffer top"));
+        if (attributes.need != null) items.push(this._figure(`${this._format(attributes.need, 0)} °C`, "Warmest circuit"));
+        if (attributes.margin != null) items.push(this._figure(`${this._format(attributes.margin, 0)} K`, "Margin"));
+        if (attributes.hot_water) items.push(this._figure("Now", "Heating hot water"));
+        note = SOURCE_MODE_NOTES[mode] || "";
+      }
+      if (fire && !UNUSABLE.has(fire.state)) {
+        const jacket = fire.attributes.jacket_temperature;
+        items.push(this._figure(fire.state === "on" ? "Burning" : "Out", jacket == null ? "Fireplace" : `Fireplace, jacket ${this._format(jacket, 0)} °C`));
+      }
+      const problem = (this._state(source, "heat_source_problem") || {}).state === "on";
+      return `
+        <section class="card source ${problem ? "problem" : ""}" aria-label="Heat source">
+          <div class="top"><h2>Heat source</h2>${chip}</div>
+          <div class="figures">${items.join("")}</div>
+          ${problem ? `<p class="problems" role="alert">The heat pump is not following commands.</p>` : ""}
+          ${note ? `<p class="note">${note}</p>` : ""}
+          <div class="foot"><span>Writes ${this._number(source, "heat_source_writes") ?? "–"}</span><a href="/config/devices/device/${encodeURIComponent(source.id)}">Details</a></div>
+        </section>`;
+    }
+
+    _summary(rooms, circuits) {
       const count = (test) => rooms.filter(test).length;
       const heating = count((room) => (this._state(room, "zone") || { attributes: {} }).attributes.hvac_action === "heating");
       const active = count((room) => (this._state(room, "mode") || {}).state === "active");
       const problems = count((room) => (this._state(room, "problem") || {}).state === "on");
       const item = (value, label, alert) => `<div class="${alert ? "alert" : ""}"><b>${value}</b><span>${label}</span></div>`;
       // The water temperature may change over time, so unlike the other shared settings it is set here.
-      const water = this._number(rooms[0], "water_temperature", 1);
-      const control = `
-        <div class="water" role="group" aria-label="Water temperature for all rooms">
+      // Rooms on a circuit get the circuit's water, so it only matters for the others.
+      const placed = this._placed(circuits);
+      const loose = rooms.filter((room) => !placed.has(room.id));
+      const water = this._number(loose[0], "water_temperature", 1);
+      const label = circuits.length ? "Water, rooms on no circuit" : "Water, all rooms";
+      const control = loose.length
+        ? `
+        <div class="water" role="group" aria-label="${label}">
           <button class="step" data-action="water" data-delta="-0.5" aria-label="Lower the water temperature">−</button>
-          <div class="water-value"><b>${water ?? "–"} °C</b><span>Water, all rooms</span></div>
+          <div class="water-value"><b>${water ?? "–"} °C</b><span>${label}</span></div>
           <button class="step" data-action="water" data-delta="0.5" aria-label="Raise the water temperature">+</button>
-        </div>`;
-      return `<div class="card summary">${item(rooms.length, "Rooms")}${item(heating, "Heating now")}${item(active, "Controlled")}${item(problems, "Problems", problems > 0)}${control}</div>`;
+        </div>`
+        : "";
+      const circuitCount = circuits.length ? item(circuits.length, "Circuits") : "";
+      return `<div class="card summary">${item(rooms.length, "Rooms")}${circuitCount}${item(heating, "Heating now")}${item(active, "Controlled")}${item(problems, "Problems", problems > 0)}${control}</div>`;
     }
 
     _room(room) {
@@ -312,6 +455,7 @@
           ${this._learned(room)}
           ${this._sun(room)}
           ${this._outdoor(room)}
+          ${this._fire(room)}
           ${MODE_NOTES[mode] ? `<p class="note">${MODE_NOTES[mode]}</p>` : ""}
           <div class="foot">
             <span>Writes ${this._number(room, "setpoint_writes") ?? "–"} · Resent ${this._number(room, "resends") ?? "–"}</span>
@@ -354,6 +498,19 @@
       return `<div class="learned"><div><b>${correction === null ? "–" : sign + correction + "%"}</b><span>Valve opening for the weather, ${how} than usual outside</span></div></div>`;
     }
 
+    // Shown once the room has learned that a fire warms it.
+    _fire(room) {
+      const state = this._state(room, "fire_correction");
+      if (!state || UNUSABLE.has(state.state)) return "";
+      const { burning = false, weight = 0 } = state.attributes;
+      if (!weight) return "";
+      if (burning) {
+        const correction = this._number(room, "fire_correction");
+        return `<div class="learned"><div><b>${correction === null ? "–" : correction + "%"}</b><span>Valve opening the fire takes off now</span></div></div>`;
+      }
+      return `<div class="learned"><div><b>${this._format(weight, 0)}</b><span>Less heat while the fireplace burns, learned from fires here</span></div></div>`;
+    }
+
     _duration(hours) {
       return hours >= 48 ? `${this._format(hours / 24, 0)} days` : `${this._format(hours, 0)} h`;
     }
@@ -374,8 +531,10 @@
     }
 
     _changeWater(delta) {
-      const rooms = this._rooms();
-      const state = rooms.length ? this._state(rooms[0], "water_temperature") : undefined;
+      const devices = this._devices();
+      const placed = this._placed(devices.filter((device) => device.entities.circuit_mode));
+      const loose = devices.filter((device) => device.entities.zone && !placed.has(device.id));
+      const state = loose.length ? this._state(loose[0], "water_temperature") : undefined;
       if (!state || UNUSABLE.has(state.state)) return;
       const next = Math.min(WATER_MAX, Math.max(WATER_MIN, Number(state.state) + delta));
       this._hass.callService(PLATFORM, "set_water_temperature", { temperature: next });

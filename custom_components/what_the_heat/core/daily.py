@@ -35,6 +35,10 @@ class _Day:
     sun_sum: float = 0.0
     outdoor_correction_s: float = 0.0
     outdoor_correction_sum: float = 0.0
+    fire_known_s: float = 0.0
+    fire_s: float = 0.0
+    fire_correction_s: float = 0.0
+    fire_correction_sum: float = 0.0
     writes: int = 0
     # What the room had learned at the end of the day, as the latest interval reported it.
     learning: dict | None = None
@@ -63,6 +67,8 @@ class _Day:
             "pv_kwh": round(self.pv_wh / 1000.0, 2) if self.pv_s > 0 else None,
             "sun_correction_pct": mean(self.sun_sum, self.sun_s),
             "outdoor_correction_pct": mean(self.outdoor_correction_sum, self.outdoor_correction_s),
+            "fire_h": round(self.fire_s / 3600.0, 2) if self.fire_known_s > 0 else None,
+            "fire_correction_pct": mean(self.fire_correction_sum, self.fire_correction_s),
             "writes": self.writes,
             "learning": self.learning,
         }
@@ -106,11 +112,13 @@ class DailyLog:
         sun_correction: float | None = None,
         outdoor_correction: float | None = None,
         learning: dict | None = None,
+        fire: bool | None = None,
+        fire_correction: float | None = None,
     ) -> None:
         """Add one interval to the given date.
 
-        `pv_w` is the PV power, and the corrections are the changes of the duty caused by the
-        sun and by the outdoor temperature.
+        `pv_w` is the PV power, `fire` whether the fireplace burns, and the corrections are the
+        changes of the duty caused by the sun, by the outdoor temperature and by the fire.
         """
         if self._day is None or self._day.date != date:
             if self._day is not None:
@@ -158,3 +166,10 @@ class DailyLog:
         if outdoor_correction is not None:
             day.outdoor_correction_s += dt_s
             day.outdoor_correction_sum += outdoor_correction * dt_s
+        if fire is not None:
+            day.fire_known_s += dt_s
+            if fire:
+                day.fire_s += dt_s
+        if fire_correction is not None:
+            day.fire_correction_s += dt_s
+            day.fire_correction_sum += fire_correction * dt_s

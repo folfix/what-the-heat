@@ -1,7 +1,7 @@
 """Keeps the chosen entities when their entity IDs are renamed.
 
-A room keeps its thermostat, and the shared settings keep the outdoor, PV and report sensors,
-as entity IDs. Home Assistant does not change these when an entity ID is renamed, so the entry
+A room keeps its thermostat, a circuit its mixing valve's sensor and setpoint, and the shared
+settings keep their sensors and the heat pump, as entity IDs. Home Assistant does not change these when an entity ID is renamed, so the entry
 follows the rename here. The entry then reloads, and the room keeps what it has learned.
 """
 
@@ -13,7 +13,14 @@ from typing import TYPE_CHECKING, Any
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers.event import async_track_entity_registry_updated_event
 
-from .const import CONF_OUTDOOR_ENTITY, CONF_PV_ENTITY, CONF_REPORT_ENTITIES, CONF_THERMOSTAT, is_settings_entry
+from .const import (
+    CIRCUIT_ENTITY_KEYS,
+    CONF_REPORT_ENTITIES,
+    CONF_THERMOSTAT,
+    SHARED_ENTITY_KEYS,
+    is_circuit_entry,
+    is_settings_entry,
+)
 from .settings import settings_entity_renamed
 
 if TYPE_CHECKING:
@@ -24,16 +31,20 @@ if TYPE_CHECKING:
 def _chosen(entry: ConfigEntry) -> list[str]:
     if is_settings_entry(entry):
         options = entry.options
-        chosen = [options.get(CONF_OUTDOOR_ENTITY), options.get(CONF_PV_ENTITY), *(options.get(CONF_REPORT_ENTITIES) or [])]
+        chosen = [*(options.get(key) for key in SHARED_ENTITY_KEYS), *(options.get(CONF_REPORT_ENTITIES) or [])]
+    elif is_circuit_entry(entry):
+        chosen = [entry.options.get(key) for key in CIRCUIT_ENTITY_KEYS]
     else:
         chosen = [entry.data.get(CONF_THERMOSTAT)]
     return [entity_id for entity_id in chosen if entity_id]
 
 
-def renamed_options(options: Mapping[str, Any], old: str, new: str) -> dict[str, Any] | None:
-    """Return the shared settings with the renamed sensor, or None when they do not use it."""
+def renamed_options(
+    options: Mapping[str, Any], old: str, new: str, keys: tuple[str, ...] = SHARED_ENTITY_KEYS
+) -> dict[str, Any] | None:
+    """Return the settings with the renamed entity, or None when they do not use it."""
     changed = dict(options)
-    for key in (CONF_OUTDOOR_ENTITY, CONF_PV_ENTITY):
+    for key in keys:
         if changed.get(key) == old:
             changed[key] = new
     if old in (changed.get(CONF_REPORT_ENTITIES) or []):
@@ -59,6 +70,10 @@ def async_follow_renames(hass: HomeAssistant, entry: ConfigEntry) -> Callable[[]
             options = renamed_options(entry.options, old, new)
             if options is not None:
                 settings_entity_renamed(hass, old, new)
+                hass.config_entries.async_update_entry(entry, options=options)
+        elif is_circuit_entry(entry):
+            options = renamed_options(entry.options, old, new, CIRCUIT_ENTITY_KEYS)
+            if options is not None:
                 hass.config_entries.async_update_entry(entry, options=options)
         elif entry.data.get(CONF_THERMOSTAT) == old:
             hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_THERMOSTAT: new}, unique_id=new)

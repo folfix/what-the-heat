@@ -1,15 +1,16 @@
 """what-the-heat: underfloor heating control for Home Assistant.
 
-Each configuration entry is one room, apart from one entry with the settings shared by all
-rooms. This module must stay free of top-level Home Assistant imports, because importing
-the control core runs it, and the core and the simulator work without Home Assistant.
+Each configuration entry is one room or one circuit, apart from one entry with the settings
+shared by all rooms, which also runs the heat source. This module must stay free of
+top-level Home Assistant imports, because importing the control core runs it, and the core
+and the simulator work without Home Assistant.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from .const import DOMAIN, PLATFORMS, is_settings_entry
+from .const import DOMAIN, PLATFORMS, SHARED_PLATFORMS, is_circuit_entry, is_room_entry, is_settings_entry
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -17,24 +18,42 @@ if TYPE_CHECKING:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Set up one room, or the shared settings."""
+    """Set up one room, one circuit, or the shared settings with the heat source."""
     from .follow import async_follow_renames  # noqa: PLC0415
-    from .settings import async_apply_settings, async_get_settings  # noqa: PLC0415
+    from .panel import async_add_panel  # noqa: PLC0415
+    from .report import register_report  # noqa: PLC0415
+    from .settings import async_apply_settings, async_get_settings, register_services  # noqa: PLC0415
 
     entry.async_on_unload(entry.add_update_listener(_async_options_changed))
     entry.async_on_unload(async_follow_renames(hass, entry))
     if is_settings_entry(entry):
-        await async_apply_settings(hass, entry.options)
-        return True
+        from .house import HouseCoordinator  # noqa: PLC0415
 
-    from .coordinator import ZoneCoordinator  # noqa: PLC0415
-    from .panel import async_add_panel  # noqa: PLC0415
-    from .report import register_report  # noqa: PLC0415
-    from .settings import register_services  # noqa: PLC0415
+        await async_apply_settings(hass, entry.options)
+        settings = await async_get_settings(hass)
+        house = HouseCoordinator(hass, entry, settings)
+        await house.async_load()
+        await house.async_config_entry_first_refresh()
+        entry.runtime_data = house
+        await hass.config_entries.async_forward_entry_setups(entry, SHARED_PLATFORMS)
+        return True
 
     settings = await async_get_settings(hass)
     register_services(hass, settings)
     register_report(hass)
+    if is_circuit_entry(entry):
+        from .circuit_coordinator import CircuitCoordinator  # noqa: PLC0415
+
+        circuit = CircuitCoordinator(hass, entry, settings)
+        await circuit.async_load()
+        await circuit.async_config_entry_first_refresh()
+        entry.runtime_data = circuit
+        await hass.config_entries.async_forward_entry_setups(entry, SHARED_PLATFORMS)
+        await async_add_panel(hass)
+        return True
+
+    from .coordinator import ZoneCoordinator  # noqa: PLC0415
+
     coordinator = ZoneCoordinator(hass, entry, settings)
     await coordinator.async_load()
     await coordinator.async_config_entry_first_refresh()
@@ -45,12 +64,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Unload one room and give the plain target back to its thermostat."""
-    if is_settings_entry(entry):
-        return True
+    """Unload an entry. A room gets its plain target back, and the heat pump its own mode."""
     from .panel import remove_panel_if_unused  # noqa: PLC0415
 
-    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    platforms = PLATFORMS if is_room_entry(entry) else SHARED_PLATFORMS
+    unloaded = await hass.config_entries.async_unload_platforms(entry, platforms)
     if unloaded:
         await entry.runtime_data.async_release()
         remove_panel_if_unused(hass, entry)
@@ -58,16 +76,17 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Delete what was stored for a room. Without the shared settings, rooms use no sensors."""
-    if is_settings_entry(entry):
-        from .settings import async_apply_settings  # noqa: PLC0415
-
-        await async_apply_settings(hass, {})
-        return
+    """Delete what was stored for an entry. Without the shared settings, rooms use no sensors."""
     from homeassistant.helpers.storage import Store  # noqa: PLC0415
 
     from .const import STORAGE_VERSION  # noqa: PLC0415
 
+    if is_settings_entry(entry):
+        from .settings import async_apply_settings  # noqa: PLC0415
+
+        await async_apply_settings(hass, {})
+        await Store(hass, STORAGE_VERSION, f"{DOMAIN}.heat_source").async_remove()
+        return
     await Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}").async_remove()
 
 

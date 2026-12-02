@@ -10,7 +10,7 @@ All simulation figures in this document come from throwaway models with assumed 
 
 ## 1. Goal
 
-Keep each room at its target temperature with the smallest possible deviation, using loops that stay open for as long as possible at a low, fixed water temperature.
+Keep each room at its target temperature with the smallest possible deviation, using loops that stay open for as long as possible at the lowest water temperature that still keeps up.
 
 Today each room runs a plain on/off thermostat with a 0.3 °C differential. That heats the screed in bursts and ignores the large thermal inertia of the floor, the sun and the water temperature.
 
@@ -42,9 +42,12 @@ The guiding principle **[REQUIREMENT]**: it is better to use a low water tempera
 - **[REQUIREMENT]** A learning algorithm studies each room individually and adapts the parameters accordingly. The water temperature and external factors such as the sun matter.
 
 ### 2.5 Water temperature
-- **[REQUIREMENT]** The mixing valves are set by hand to a fixed temperature, currently 30 °C.
-- **[REQUIREMENT]** The integration neither reads nor changes the buffer or the heat pump. Modulating the buffer temperature is dropped.
-- **[REQUIREMENT]** The water temperature is one global setting.
+- **[REQUIREMENT]** Until 2026-12-02: the mixing valves were set by hand to a fixed temperature, the integration neither read nor changed the buffer or the heat pump, and the water temperature was one global setting.
+- **[REQUIREMENT]** From 2026-12-02: the integration takes the buffer top temperature and the setpoints of the floor circuits into account, and controls the circuits and the heat pump according to the heat demand.
+- **[REQUIREMENT]** Rooms are grouped by circuit, and each circuit lists its rooms. All rooms of the house are added.
+- **[REQUIREMENT]** The heat pump may be switched to heat mode, because Home Assistant takes over its weather curve. On a failure its own auto mode is fine.
+- **[REQUIREMENT]** The heat pump never gets a water temperature above 38 °C, to protect the floors.
+- **[REQUIREMENT]** Whether the fireplace burns is known as it happens, and is taken into account.
 
 ### 2.6 Repository
 - **[REQUIREMENT]** The solution is built from scratch. Existing projects serve as references.
@@ -65,8 +68,9 @@ The guiding principle **[REQUIREMENT]**: it is better to use a low water tempera
 | Home Assistant | HA OS on Home Assistant Yellow (Raspberry Pi CM5, 16 GB RAM), 250 GB NVMe | Plenty of capacity. The control core still stays dependency-free. |
 | Thermostats | Meross MTS200, one per room, Wi-Fi, local control through the Meross LAN custom integration | See section 3.1. **[TODO]** room list, `climate` entities, targets. |
 | Valve actuators | Driven directly by the thermostat relay | Wax actuators that tolerate frequent movement and take 2 to 3 minutes to move, according to the owner. Not measured. |
-| Heat pump | Samsung EHS Mono, 12 kW | Not used by the integration. See section 3.2. |
-| Buffer and mixing valves | About 200 L buffer, one three-way mixing valve per floor, fixed at 30 °C | The value is a global setting of the integration (6.6). |
+| Heat pump | Samsung EHS Mono, 12 kW, through SmartThings | Controlled through its climate entity: heat mode with a water temperature, or its own auto mode. See section 3.2. |
+| Buffer and mixing valves | About 200 L buffer with sensors at the top and the bottom, and a TECH i-3 controller with one three-way mixing valve per floor (basement, ground floor, first floor), each with a supply sensor and a setpoint, through the eModul cloud | Each floor is a circuit (6.6). The setpoints were 32 °C on 2026-12-02. |
+| Fireplace | A water jacket that feeds the buffer through its own pump, switched by the TECH controller | The jacket temperature and the pump show whether it burns (6.5). It heats the room it stands in directly. |
 | Manifold pump | Unknown | **[TODO]** behaviour when all loops are closed (bypass, relief valve, pump stop). |
 | Floors | No floor sensors | The temperature set on the mixing valves is what protects the floor. |
 | Outdoor temperature | Sonoff SNZB-02P over Zigbee, placed in the shade | Primary outdoor reading, one for all rooms. Weak link margin (about -89 dBm) and 42% battery seen, so a fallback is required. |
@@ -86,10 +90,11 @@ The guiding principle **[REQUIREMENT]**: it is better to use a low water tempera
 
 ### 3.2 Samsung EHS
 
-The integration does not use the heat pump. What was found before this decision, for the record:
-
-- The current temperature of its SmartThings climate entity is the water leaving the pump, not the buffer. No source was found showing that the EHS exposes a buffer temperature. The standard sensor kit lists sensors for the hot water tank and a mixing valve.
+- The current temperature of its SmartThings climate entity is the water leaving the pump, not the buffer. The buffer temperature comes from the TECH controller.
+- In auto mode the pump follows its own weather curve, and the entity offers no target temperature. In heat mode it takes a water temperature in whole degrees, between 25 and 55 °C as the entity reports.
+- A sensor of its three-way valve reads `tank` while it heats domestic hot water and `room` otherwise.
 - SmartThings is a cloud service. On one observed day the heat pump entities were unavailable for over three hours.
+- On the night of 2026-12-01, at -11 to -14 °C, the mixing valves stood fully open from about 02:20 with setpoints of 32 °C, and the supply stayed at 31-32 °C, dipping to about 28 °C during defrosts and hot water heating. The buffer top, 33-35 °C, was the limit, not the valves. A fire burnt from 22:10 to 04:20 while the heat pump kept running at 1.1-2.9 kW.
 
 ---
 
@@ -176,7 +181,9 @@ Worked example with `k1 = 0.27`, `k3 = 0.94`, target 21 °C, 3 °C outdoors: `L 
 |---|---|---|
 | L0 Valve | Opens and closes the loop through the setpoint, with a watchdog | writes on change, checks every 5 min |
 | L1 Zone | PID, duty calculation, cycle scheduling across zones | 60 s |
-| L2 Prediction | Solar feed-forward from PV, the outdoor correction from the local sensor, and feed-forward from the forecast (planned) | 60 s, 30 min for the forecast |
+| L2 Prediction | Solar feed-forward from PV, the outdoor correction from the local sensor, the fire correction, and feed-forward from the forecast (planned) | 60 s, 30 min for the forecast |
+| L3 Circuit | The mixing valve setpoint from the rooms on the circuit, and their water temperature | 60 s, changes of 1 K at most hourly |
+| L4 Heat source | The heat pump's water temperature from the circuits, the buffer and the fire | 60 s |
 | Learning | Refits per-room parameters, such as the solar profile | nightly |
 
 ### 6.3 L0: valve
@@ -193,6 +200,7 @@ Worked example with `k1 = 0.27`, `k3 = 0.94`, target 21 °C, 3 °C outdoors: `L 
 
 ### 6.4 L1: zone
 
+- The water temperature of a room is that of its circuit (6.6), and the global setting for a room on no circuit.
 - PID in normalised power units, so that the duty scales correctly with the water temperature. Integration pauses at saturation, while a window is open, without valid data, and when the thermostat acts outside the L0 band.
 - Until `k3` is learned, the floor is assumed to be 3 K warmer than the air when scaling for the water temperature.
 - Integration runs four times faster while the error exceeds 0.3 K. Without this, a room recovering from a cold start crawls over the last degree for many hours, because the integral starts near zero. No initial estimate of the room's demand is needed. The integral is kept across restarts, so a room that was switched off recovers faster.
@@ -207,14 +215,32 @@ Worked example with `k1 = 0.27`, `k3 = 0.94`, target 21 °C, 3 °C outdoors: `L 
 - Outdoor temperature comes from the local sensor. A forecast would contribute only its change: `T_out(+2 h) = sensor(now) + forecast(+2 h) - forecast(now)`. This is planned. The forecast and the sensor differ (6.8 °C against 4.2 °C on one observed day), and a constant ±2.6 K error did not change the simulated result.
 - The solar signal is the power of a PV installation read locally, as a share of full sun. Full sun is the highest power seen, fading with a 30 day half-life, so that the lower sun of another season reaches full sun again. PV shows the sun as it shines, often before the room does: in the pilot house in November the panels saw the sun from about 07:30, and the main room's reading jumped at about 09:20. When the sun reaches the panels and each room's windows is learned per room, hour by hour (6.7). Snow on the panels reads as no sun, so the room then runs as it would without PV.
 - The hourly cloud forecast through the Kasten-Czeplak attenuation would warn earlier, before sunrise. It is planned, with scaling by clear-sky irradiance for seasonal change, and not yet implemented.
+- Implemented: a learned fire correction. The fire burns while the fireplace pump runs, or while the water jacket warms by 2 K within 15 minutes and is at least 30 °C, which usually shows some minutes before the pump starts. While it burns, each room subtracts its fire weight from the controller output. The weight learns from the room itself while it is active and the fire burns, also while its valve is closed: `-10 * error` per hour, between 0 and 60, in the controller's percent. So a fire never opens a valve, the room it stands in learns to close earlier, and a room the fire does not reach learns nothing. The outdoor weight and the solar profile do not learn while the fire burns and for 2 hours after it, since the fire would pass for either.
 
-### 6.6 Water temperature
+### 6.6 Water temperature: circuits and the heat source
 
-- One global value for all rooms, by default 30 °C, in the range 20-38 °C. It may change over time, so it is set on the sidebar page or with the service `what_the_heat.set_water_temperature`, and must match the mixing valves.
-- It only tells the controller what the temperature is. Nothing is read from or written to the mixing valves, the buffer or the heat pump.
-- It scales the duty, since hotter water delivers the same heat in less time.
-- A room that needs more than the water can deliver stays fully open and below its target. Raising the temperature is then a manual step.
-- Buffer control was designed and simulated first (8.4), and dropped once the owner chose fixed mixing valves.
+The demand flows upwards, each link slower than the one below: the rooms set their open time, each circuit sets its mixing valve, and the heat source sets the heat pump.
+
+**Circuit.** One floor, one mixing valve, the rooms on it. It reads the supply temperature, which goes to its rooms smoothed over 15 minutes, so that a room on a circuit gets the water it really gets. Without a supply reading for 30 minutes the rooms get the valve's setpoint. Rules for the setpoint, which never leaves the circuit's own limits nor the highest allowed water temperature:
+
+- When a room has wanted at least 95% opening while at least 0.2 K below its target for an hour, the setpoint goes up 1 K.
+- When no room has wanted 70% opening for 3 hours, it goes down 1 K. Between the two the setpoint stays, so the neediest room ends up open most of the time, as the guiding principle asks.
+- When the supply stays more than 1 K below the valve's setpoint for 30 minutes, the source cannot deliver it. The circuit then waits instead of raising further, and tells the heat source.
+- The rooms counted are those in active or observe mode with a normal status. A room on no circuit uses the global setting below.
+- A setpoint the valve does not take is sent again after 10 minutes, and reported after 3 attempts. In hand back mode the valve keeps its own setpoint. On switching to active, the circuit starts from the valve's setpoint.
+- Nothing is decided from the valve's opening, only from temperatures.
+
+**Heat source.** It asks the heat pump for the highest setpoint of the circuits plus a margin, rounded up to a whole degree:
+
+- The margin starts at 3 K and stays between 1 and 8 K. It grows by 1 K after a circuit has been short for 30 minutes, and shrinks by 1 K after none has been short for 6 hours, so it finds the smallest margin that works. It learns nothing while the heat pump heats domestic hot water, nor while the fire takes over.
+- The water temperature asked for never exceeds the highest allowed one, 38 °C at most, which the owner can lower in the shared settings. It protects the floors. While a circuit falls short at that limit, the status says so.
+- While the fire burns and the buffer top is at least 1 K above the highest circuit setpoint, the heat pump is asked for its lowest temperature, so that the compressor stops and the fire does the work. It gets the normal target back once the buffer falls below the need or the fire ends, and may hand over to the fire again only an hour later, so that the compressor does not cycle with the buffer.
+- The heat pump is switched to heat mode for this. When there is no circuit to serve for 30 minutes, in hand back mode, and when the integration stops, it goes back to its own mode, auto, which is its weather curve. After handing back it is left alone.
+
+**Global setting.** One value, by default 30 °C, in the range 20-38 °C, for rooms on no circuit. It may change over time, so it is set on the sidebar page or with the service `what_the_heat.set_water_temperature`.
+
+- The water temperature scales the duty, since hotter water delivers the same heat in less time.
+- Buffer control was designed and simulated first (8.4), then dropped for fixed mixing valves, and is back in this form since 2026-12-02, with the decisions per circuit.
 
 ### 6.7 Learning
 
@@ -233,6 +259,8 @@ New values are blended in (85% old, 15% new). No deliberate cooling of rooms is 
 
 **Recurring gains: 24 values.** The same rule, weighted towards cloudy days, with the mean removed and values limited. This captures things like cooking.
 
+**Fire weight.** See 6.5.
+
 **Safeguards.** Parameters are bounded. The daily balance becomes active only after at least 14 days of data and a daily balance error below about 5 percentage points. The solar profile acts sooner, after 3 sunny days, because it can only lower the heating, is bounded, and learns back when the room ends up below its target. A room falls back to PID if it performs worse with learning than without it over a recent window (this safeguard is not yet simulated). Learned values are visible in diagnostics, and learning can be switched off per room. Learning skips periods with open windows and re-syncs after data gaps. It also skips days when a room is recovering from a cold start, because heat going into a cold floor and cold walls says nothing about steady losses.
 
 ### 6.8 Failure handling
@@ -244,6 +272,11 @@ New values are blended in (85% old, 15% new). No deliberate cooling of rooms is 
 | Thermostat unavailable | Zone reports unavailable instead of a false "off", and integration pauses. Other zones are unaffected. |
 | Room temperature stale | After 30 min the last duty is held. After 60 min the zone is handed back to the thermostat. |
 | Outdoor sensor lost | The outdoor correction stops after 2 h without a reading, and the room runs on the integral alone. A fallback to AccuWeather with the last known offset is planned. |
+| Circuit readings lost (eModul down) | After 30 min the rooms get the valve's last setpoint. No setpoint is written without a reading of the valve, which keeps its last one. |
+| Heat pump unreachable (SmartThings down) | It keeps its last mode and water temperature, which never exceeds the highest allowed one. Commands are repeated every 5 min and reported after 3 attempts. |
+| No circuit to serve | After 30 min the heat pump goes back to auto, its own weather curve. |
+| Integration unloaded or crashed (heat source) | The heat pump goes back to auto when the shared settings entry unloads, which also happens on every restart. After a crash or a power cut of Home Assistant it stays in heat mode at its last water temperature. |
+| Fireplace sensors lost | The fire counts as unknown: no fire correction, and the heat pump is not held back. |
 | Forecast lost | Current outdoor temperature is used, and solar feed-forward is disabled. |
 | Model not trusted | PID only. |
 
@@ -251,7 +284,7 @@ Valve exercise: any loop idle for 7 days is opened for 15 minutes. The 15 second
 
 ### 6.9 Integration and repository
 
-Each room is one configuration entry. The outdoor and PV sensors are shared by all rooms and rarely change, so they are kept in one more entry, **Shared settings**, which the first setup of the integration asks for and Configure changes later. Without it the rooms use no sensors. When the entity ID of a room's thermostat or of a shared sensor is renamed, the entry follows the rename and reloads, and the room keeps what it has learned. A renamed PV sensor keeps its learned full sun. Its title starts with a gear, so that it sorts above the rooms. The water temperature is shared too, but may change over time, so it is set on the sidebar page (6.6). The integration exposes the target, duty, PID terms, sun and outdoor corrections, valve state, status and daily comfort metrics as entities, plus a diagnostics download with one row per day. Each room also has a thermostat entity for dashboards, with the modes as presets. A sidebar page shows all rooms as tiles, using plain JavaScript with no build step. Its **Download full report** button saves one JSON file with the last 7 days of all rooms, served by the integration at `/api/what_the_heat/report`: the recorder's history of the thermostats (state, reading, setpoint, relay), the outdoor and PV sensors, any other entities chosen in the Shared settings, and the rooms' own entities, with the share of full sun and the difference from the usual outdoor temperature behind the corrections; each room's controller state and everything learned; the daily rows, each with what the room had learned at the end of the day; and the shared settings. A column list per entity describes the rows. Times are seconds since 1970 in UTC, and numbers are rounded to 3 decimals. It changes the targets and the water temperature, and nothing else. Each zone has a mode: `active` (the default for a new room), `observe` (calculates and logs only), or `handback`, set with its Mode entity.
+Each room is one configuration entry, and so is each circuit, which lists its rooms; a room chosen for one circuit leaves any other. Add entry asks whether to add a room or a circuit. The outdoor and PV sensors, the heat pump, the buffer, the hot water sensor, the fireplace and the highest allowed water temperature are shared by all rooms and rarely change, so they are kept in one more entry, **Shared settings**, which the first setup of the integration asks for and Configure changes later. That entry also runs the heat source, as a device named Heat source with its own mode. Without it the rooms use no sensors. When the entity ID of a room's thermostat, of a circuit's sensor or setpoint, or of a shared sensor is renamed, the entry follows the rename and reloads, and the room keeps what it has learned. A renamed PV sensor keeps its learned full sun. Its title starts with a gear, so that it sorts above the rooms. The water temperature for rooms on no circuit is shared too, but may change over time, so it is set on the sidebar page (6.6). The integration exposes the target, duty, PID terms, sun and outdoor corrections, valve state, status and daily comfort metrics as entities, plus a diagnostics download with one row per day. Each room also has a thermostat entity for dashboards, with the modes as presets. A sidebar page shows the heat source, then each circuit with its rooms as tiles, and the rooms on no circuit last, using plain JavaScript with no build step. Its **Download full report** button saves one JSON file with the last 7 days of all rooms, served by the integration at `/api/what_the_heat/report`: the recorder's history of the thermostats (state, reading, setpoint, relay), the outdoor and PV sensors, the circuits' supply sensors and setpoints, the buffer, the hot water sensor, the fireplace, the heat pump (mode, water temperature asked and leaving), any other entities chosen in the Shared settings, the circuits' and the heat source's own entities, and the rooms' own entities, with the share of full sun and the difference from the usual outdoor temperature behind the corrections; each room's, circuit's and the heat source's controller state and everything learned; the daily rows, each with what the room had learned at the end of the day; and the shared settings. A column list per entity describes the rows. Times are seconds since 1970 in UTC, and numbers are rounded to 3 decimals. It changes the targets and the water temperature for rooms on no circuit, and nothing else. Each zone, each circuit and the heat source has a mode: `active` (the default for a new room), `observe` (calculates and logs only), or `handback`, set with its Mode entity.
 
 On switching from `observe` to `active`, the integral starts from how much the thermostat has recently been heating, but only if the room is near its target. Otherwise it starts from zero.
 
@@ -260,7 +293,8 @@ Until the learning of 6.7 exists, what a room has learned is its steady demand. 
 ```
 custom_components/what_the_heat/
   core/          pure Python, no Home Assistant imports
-                 (pid, cycle, valve, zone, runner, daily, sun)
+                 (pid, cycle, valve, zone, runner, daily, sun, outdoor,
+                 fire, circuit, heat_source)
   frontend/      sidebar page
   ...            thin Home Assistant layer
 tests/           core tests, no dependencies
@@ -286,7 +320,7 @@ docs/
 | Setpoint band | target ±3 °C | this project, wider than the thermostat's dead zone |
 | Outdoor lead | 2 h | simulation |
 | Floor offset filter | 3 h | simulation |
-| Water temperature | 30 °C, one global value | owner |
+| Water temperature | From the room's circuit; 30 °C for a room on no circuit | owner |
 | Learning window | 30 days, minimum 14 days | simulation |
 | Full sun | Highest PV power seen, half-life 30 days | this project |
 | Solar profile | Rate 0.25 and gain 80 %/K per day, deviation lag 2 h, smoothing 0.2, values 0-100 | simulation (8.9), lag as seen in the pilot house |
@@ -296,6 +330,14 @@ docs/
 | Gains learning rate | 1 per day, deviation lag 2 h | simulation |
 | Model trust threshold | daily balance error under about 5 points | proposal, unverified |
 | Watchdog | every 5 min, alert after 3 mismatches | hass-ufh-controller, this project |
+| Fire | Pump running, or the jacket 2 K warmer within 15 min and at least 30 °C; learning of the sun and the weather paused for 2 h after | this project, from the night of 2026-12-01 |
+| Fire weight | Rate 10 % per K and hour while the fire burns, values 0-60 | this project, unverified |
+| Circuit setpoint | Up 1 K after 1 h of a room at 95% or more and 0.2 K or more below target, down 1 K after 3 h with no room at 70% | simulation (8.11) |
+| Circuit water | Supply smoothed 15 min, the valve's setpoint after 30 min without readings, short when 1 K below the setpoint for 30 min | this project |
+| Circuit limits | 25-38 °C by default, per circuit, and never above the highest allowed water temperature | owner, this project |
+| Heat pump water | Highest circuit setpoint plus a margin of 3 K at first, 1-8 K, up after 30 min of a short circuit, down after 6 h without one, whole degrees, never above 38 °C | owner (limit), this project |
+| Fire takes over | Buffer top 1 K above the need; back below the need; again after 1 h at the earliest | this project, unverified |
+| Heat pump handed back | After 30 min without a circuit, in hand back mode and on unload, to auto | owner |
 | Valve exercise | 7 days, 15 min | RoomMind (interval) |
 
 ---
@@ -340,11 +382,11 @@ For comparison, ideal parameters gave 96% and PID alone 91%. Two-node floor para
 
 These runs used a learning rate of 1. A rate of 2 did better in the two rooms tested: 97% for the south room and 83% for the kitchen, against 95% and 78%. East, west and north rooms reached about 99%.
 
-The water temperature matters when it varies. With steps of ±3 K, learning that knows the temperature reached 96.5%, and without it 79%. This is why the global setting must match the mixing valves.
+The water temperature matters when it varies. With steps of ±3 K, learning that knows the temperature reached 96.5%, and without it 79%. This is why the water temperature must match the real one, and why rooms on a circuit now get the measured supply.
 
-### 8.4 Buffer control (dropped)
+### 8.4 Buffer control (dropped, then revisited)
 
-Kept for the record, since this design was replaced by fixed mixing valves. Six zones with differing demand, 100 L buffer, sun on some zones, DHW twice a day. Values are for: stable 5 °C / cold front / -5 °C / thaw 8 °C.
+Kept for the record. This design was replaced by fixed mixing valves, and is back per circuit since 2026-12-02 (6.6, 8.11). Six zones with differing demand, 100 L buffer, sun on some zones, DHW twice a day. Values are for: stable 5 °C / cold front / -5 °C / thaw 8 °C.
 
 | Control | Buffer (°C) | Within ±0.3 °C | Mean open | Most demanding zone open | Starts per day |
 |---|---|---|---|---|---|
@@ -455,6 +497,22 @@ Run it with `python -m tests.simulation.outdoor`. All seven room types of 8.6 at
 - In sunny weather the sun dominates, and the correction changes little.
 - Smoothing the reading over 15 minutes did slightly better than over 1 or 3 hours, a rate of 0.03 about the same as 0.01, 0.003 slightly worse, and a usual temperature over 12 or 48 hours about the same as 24.
 
+### 8.11 Circuits
+
+Run it with `python -m tests.simulation.circuit`. Four assumed room types share one circuit at a 21 °C target, in three groups: even rooms (reference, low losses, light room, slow floor), one needy room (reference, low losses, high losses, light room), and cold ground (cold ground, reference, slow floor, heavy air). Each run lasts 21 days, of which the last 12 are measured. The source is ideal: the water follows the valve's setpoint with a 10 minute delay, so this compares how the circuit and the rooms work together, not the heat pump or the buffer. The circuit starts at 32 °C. Means over the 9 runs of three weathers (mild at 5 °C, fronts around 0 °C, frost at -8 °C):
+
+| Variant | Within ±0.3 °C | RMS deviation | Lowest | Mean water | Mean opening | Neediest room open |
+|---|---|---|---|---|---|---|
+| Fixed 30 °C | 77.8% | 0.442 °C | 16.70 °C | 30.0 °C | 72% | 93% |
+| Fixed 32 °C | 89.3% | 0.246 °C | 17.75 °C | 32.0 °C | 59% | 83% |
+| Fixed 35 °C | 95.4% | 0.127 °C | 19.33 °C | 35.0 °C | 45% | 67% |
+| Circuit deciding | 96.6% | 0.098 °C | 20.38 °C | 33.3 °C | 56% | 82% |
+
+- The circuit found the water each group needs: 29-31 °C in mild weather, up to 38 °C for the needy room in frost, where it was the only variant near the target (85% within the band, against 75% for fixed 35 °C).
+- In mild weather it went below what the fixed variants used, as the guiding principle asks, at the cost of a little time in the band: 96.8-98.1% against 100%.
+- It changed the setpoint up to 6 times a day, mostly in mild weather, where demand moves around the lower threshold.
+- No sign of the two loops fighting: once settled, the lowest any room reached was 20.38 °C, against 16.70-19.33 °C with the fixed setpoints.
+
 ---
 
 ## 9. Roadmap
@@ -467,6 +525,7 @@ Run it with `python -m tests.simulation.outdoor`. All seven room types of 8.6 at
 | 3 Pilot | One room live, see 9.1 | Criteria in 9.1 met |
 | 4 Learning and prediction | Learning and feed-forward, first in the simulator, then on the pilot room. The solar profile from PV is built. | Smaller RMS deviation than PID alone |
 | 5 All rooms | All zones, phase staggering, manifold recommendations | One stable week |
+| 6 Circuits and heat source | All rooms on their circuits, the mixing valves and the heat pump controlled, the fire taken into account | Built in 0.12.0. Done when the rooms hold their targets for a week at a lower mean water temperature than the fixed 32 °C before |
 | Later, optional | Shading, online EKF, MPC | Justified by data |
 
 ### 9.1 Pilot
@@ -503,7 +562,7 @@ All based on what can be measured: air temperature and valve state.
 | Setpoint writes wear out device flash | Long cycles, write logging. Wear is unknown. |
 | Floor overheating with no sensor | The temperature set on the mixing valves limits it |
 | The water is too cold for a room in cold weather | The room stays fully open and below target. Raise the temperature by hand, on the valves and in the setting. See 8.7. |
-| The global setting differs from the real water temperature, or the buffer falls below the mixing setpoint | The integral compensates a steady difference. See 8.6 for the tolerance. |
+| The water temperature differs from the real one, or the buffer falls below the mixing setpoint | Rooms on a circuit get the measured supply. For the others the integral compensates a steady difference. See 8.6 for the tolerance. |
 | Learning degrades a room | Bounds, trust threshold, fallback to PID, per-room switch |
 | The outdoor sensor reads the sun, or fails | Placed in the shade. The weight learns only without sun, the correction stops after 2 h without readings, and the integral covers the rest. |
 | PV misreads the sun on a room's windows: snow on the panels, or panels facing elsewhere | Snow reads as no sun, so the room runs as without PV. The solar profile only lowers heating, is bounded, and learns back when the room ends up below its target. |
@@ -513,6 +572,11 @@ All based on what can be measured: air temperature and valve state.
 | All loops closed with the manifold pump running | Stage 0 check, phase staggering |
 | Windows or ventilation | Window sensors or detection, integration pause |
 | Simulation does not reflect the house | Observation mode, reference room, gradual rollout |
+| The circuits and the rooms fight each other | The circuit moves by 1 K at most hourly, and only on sustained demand. Simulated in 8.11. Each circuit has an observe mode. |
+| A cloud service keeps a bad value: eModul or SmartThings | Every value written stays within the limits and under the highest allowed water temperature. The rooms use measured water, so a valve that did not move does not mislead them. |
+| The heat pump stays in heat mode after Home Assistant fails | Its last water temperature is within the limits. It goes back to auto on every orderly stop. |
+| The fire hold makes the compressor start and stop | It takes over only with the buffer 1 K above the need, gives back below the need, and waits an hour before taking over again. Not yet measured. |
+| The water jacket overheats with a warm buffer | The heat source never raises the buffer while the fire burns: it only lowers the heat pump's target. |
 
 ---
 
@@ -538,7 +602,10 @@ All based on what can be measured: air temperature and valve state.
 | Control through thermostat setpoints in a ±3 °C band | Safe when the software is not running, and wide enough to switch a thermostat with a dead zone of up to 2.5 °C |
 | No floor temperature anywhere in the control path | No sensors exist, and simulation shows it is not needed |
 | Learning through small per-room layers rather than a neural network | Limited data, explainability, safety |
-| No reading or control of the buffer or heat pump, and one global water temperature | Owner decision: each floor has a mixing valve fixed at 30 °C |
+| ~~No reading or control of the buffer or heat pump, and one global water temperature~~ | Owner decision, replaced on 2026-12-02 |
+| Circuits with their rooms, the mixing valves and the heat pump controlled from the demand, the fire taken into account | Owner decision, 2026-12-02: the buffer was the real limit, and a fixed setting did not match the water. The heat pump may run in heat mode, with auto as its fallback, and never above 38 °C. |
+| A circuit decides from the rooms' wanted opening and their deviation, never from the mixing valve's opening | The owner's rule against valve position logic |
+| Nothing critical depends on a cloud service | eModul and SmartThings, like AccuWeather, may stop for hours. Every value written must be safe to stay. |
 | PV power, read locally, as the sun signal | It shows the sun as it shines, often hours before a room does, without a cloud service |
 | Outdoor and PV sensors shared by all rooms, in a Shared settings entry, and the water temperature on the sidebar page | One house has one outdoor sensor and one PV installation. Owner decision: settings that rarely change belong in the integration's configuration, and the water temperature, which may change over time, on the page. |
 | A new room starts in active mode, and the sidebar page has no mode or reset buttons | Owner decision. The modes stay available through each room's Mode entity. |

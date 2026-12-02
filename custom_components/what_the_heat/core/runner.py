@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import Enum
 
+from .fire import FireCorrection, FireLearningConfig
 from .outdoor import OutdoorConfig, OutdoorCorrection
 from .smoothing import ExponentialFilter
 from .sun import SolarConfig, SolarProfile
@@ -74,6 +75,7 @@ class RunnerConfig:
     watchdog: WatchdogConfig = field(default_factory=WatchdogConfig)
     sun: SolarConfig = field(default_factory=SolarConfig)
     outdoor: OutdoorConfig = field(default_factory=OutdoorConfig)
+    fire: FireLearningConfig = field(default_factory=FireLearningConfig)
     heat_mode_retry_s: float = 5 * 60.0
     heat_mode_attempts: int = 3
     heating_share_time_constant_s: float = 24 * 3600.0
@@ -92,7 +94,8 @@ class LearnedState:
     and `recent_heating` the percentage of about the last day that the relay was on.
     `sun_profile` holds, for each solar hour, how much less heat the room needs at full sun,
     learned from `sunny_days` days. It acts once `sun_active` is set. `outdoor_weight` is how
-    much more heat, in the integral's percent, each kelvin colder than usual outside needs.
+    much more heat, in the integral's percent, each kelvin colder than usual outside needs,
+    and `fire_weight` how much less heat the room needs while the fireplace burns.
     """
 
     demand: float | None
@@ -103,6 +106,7 @@ class LearnedState:
     sun_active: bool
     sun_profile: tuple[float, ...]
     outdoor_weight: float
+    fire_weight: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -129,7 +133,9 @@ class ZoneRunner:
     With a share of full sun from PV, the room learns what the sun does to it while in
     active mode, and once it has learned enough, opens the valve less while the sun shines.
     With an outdoor temperature, it also learns how much more heat it needs when it is
-    colder outside than usual.
+    colder outside than usual. While the fireplace burns, it learns how much less heat it
+    needs then, and the learning of the sun and the weather pauses, since the fire would
+    pass for either.
     """
 
     def __init__(
@@ -145,6 +151,7 @@ class ZoneRunner:
         learned_s: float = 0.0,
         solar: dict | None = None,
         outdoor: dict | None = None,
+        fire: dict | None = None,
     ) -> None:
         self._config = config or RunnerConfig()
         self._mode = mode
@@ -155,6 +162,7 @@ class ZoneRunner:
             self._heating_share.update(heating_share, 0.0)
         self._solar = SolarProfile(self._config.sun, **(solar or {}))
         self._outdoor = OutdoorCorrection(self._config.outdoor, **(outdoor or {}))
+        self._fire = FireCorrection(self._config.fire, **(fire or {}))
         self._observed_s = observed_s
         self._learned_s = learned_s
         self._writes = writes
@@ -207,6 +215,7 @@ class ZoneRunner:
         self._controller.reset_learning()
         self._solar.reset()
         self._outdoor.reset()
+        self._fire.reset()
         self._heating_share.reset()
         self._observed_s = 0.0
         self._learned_s = 0.0
@@ -234,6 +243,7 @@ class ZoneRunner:
             solar.active,
             solar.values,
             self._outdoor.weight,
+            self._fire.weight,
         )
 
     def snapshot(self) -> dict:
@@ -247,6 +257,7 @@ class ZoneRunner:
             "writes": self._writes,
             "solar": self._solar.snapshot(),
             "outdoor": self._outdoor.snapshot(),
+            "fire": self._fire.snapshot(),
             **self._controller.snapshot(),
         }
 
@@ -259,12 +270,15 @@ class ZoneRunner:
         date: str | None = None,
         hour: float | None = None,
         outdoor: float | None = None,
+        fire: bool | None = None,
+        fire_recent: bool = False,
     ) -> RunnerStep:
         """Advance by one step and return what should be done.
 
         `sun` is the share of full sun from PV, and `date` and `hour` the solar date and
         hour of the day, which the room needs to learn what the sun does at each hour.
-        `outdoor` is the outdoor temperature.
+        `outdoor` is the outdoor temperature. `fire` says whether the fireplace burns, and
+        `fire_recent` whether it burns or burnt a short while ago.
         """
         dt_s = 0.0 if self._last_step_s is None else now_s - self._last_step_s
         self._last_step_s = now_s
@@ -277,16 +291,21 @@ class ZoneRunner:
             water_temperature,
             sun=0.0 if hour is None else self._solar.feedforward(hour, sun),
             outdoor=self._outdoor.feedforward(),
+            fire=self._fire.feedforward(fire),
         )
         self._track_heating(reading, water_temperature, dt_s)
         step_s = min(dt_s, self._config.zone.max_integration_step_s)
         if self._mode is Mode.ACTIVE and decision.learning:
             self._learned_s += step_s
             # Only time when the integral could move teaches the weight, as it does the integral.
-            self._outdoor.learn(self.target - decision.temperature, step_s, sun)
+            if not fire_recent:
+                self._outdoor.learn(self.target - decision.temperature, step_s, sun)
+        if self._mode is Mode.ACTIVE and reading.temperature is not None and decision.temperature is not None:
+            # Also while the valve is closed: a room the fire overheats then should close earlier next time.
+            self._fire.learn(self.target - decision.temperature, step_s, fire)
         if self._mode is Mode.ACTIVE and date is not None and hour is not None:
             deviation = None if reading.temperature is None or decision.temperature is None else decision.temperature - self.target
-            self._solar.add(date, hour, step_s, sun, deviation)
+            self._solar.add(date, hour, step_s, sun, None if fire_recent else deviation)
 
         problems: set[Problem] = set()
         if decision.status in (ZoneStatus.DEGRADED, ZoneStatus.HANDBACK):

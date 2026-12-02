@@ -2,27 +2,48 @@
   "config": {
     "abort": {
       "already_configured": "This thermostat already belongs to a room.",
-      "settings_exist": "The shared settings already exist. Change them with Configure on their entry."
+      "settings_exist": "The shared settings already exist. Change them with Configure on their entry.",
+      "circuit_exists": "A circuit with this supply sensor already exists."
     },
     "error": {
-      "own_entity": "Select the real thermostat, not an entity created by this integration."
+      "own_entity": "Select the real thermostat, not an entity created by this integration.",
+      "min_above_max": "The lowest setpoint is above the highest."
     },
     "step": {
       "settings": {
         "title": "Shared settings",
-        "description": "These sensors are shared by all rooms and rarely change. Change them later with Configure on this entry. Add each room afterwards with Add entry. The water temperature is set on the What the Heat page.",
+        "description": "These sensors are shared by all rooms and rarely change. Change them later with Configure on this entry. Add each room and circuit afterwards with Add entry. The water temperature for rooms without a circuit is set on the What the Heat page.",
         "data": {
           "outdoor_entity": "Outdoor temperature sensor",
           "pv_entity": "PV power sensor",
+          "heat_pump_entity": "Heat pump",
+          "max_water_temperature": "Highest water temperature",
+          "buffer_top_entity": "Buffer top temperature sensor",
+          "hot_water_entity": "Hot water heating sensor",
+          "fireplace_entity": "Fireplace water jacket temperature sensor",
+          "fireplace_pump_entity": "Fireplace pump",
           "report_entities": "Other entities in the full report"
         },
         "data_description": {
           "outdoor_entity": "Preferably in the shade. Each room learns how much more heat it needs when it is colder outside than usual.",
           "pv_entity": "The current power of a PV installation, preferably read locally. It tells each room how much sun there is, so that the room can learn what the sun does to it.",
+          "heat_pump_entity": "The heat pump's climate entity. While there are circuits, it is switched to heat mode and asked for the water the circuits need, and it goes back to auto mode, its own weather curve, when the integration stops or is handed back. Leave it empty to keep the heat pump on its own.",
+          "max_water_temperature": "Never exceeded, by the heat pump or by any circuit. It protects the floors. At most 38 °C.",
+          "buffer_top_entity": "The temperature at the top of the buffer. While the fireplace burns and the buffer is warm enough, the heat pump waits.",
+          "hot_water_entity": "On, or tank for a three-way valve sensor, while the heat pump heats domestic hot water. The circuits may fall short then, which is not held against the margin.",
+          "fireplace_entity": "A fireplace with a water jacket. A quickly warming jacket means a fire has been lit.",
+          "fireplace_pump_entity": "On while the pump carries heat from the fireplace to the buffer.",
           "report_entities": "Not used for control. Their history goes into the full report, to explain what the rooms do: window sensors, a second thermometer, the power of a computer in a room or anything else."
         }
       },
       "user": {
+        "title": "Add to What the Heat",
+        "menu_options": {
+          "room": "A room",
+          "circuit": "A circuit"
+        }
+      },
+      "room": {
         "title": "Add a room",
         "description": "A new room starts in active mode and controls the thermostat right away. Its Mode entity switches it to observe mode, which only calculates, or hands the thermostat back.",
         "data": {
@@ -33,6 +54,25 @@
         },
         "data_description": {
           "phase_offset": "Set different values for different rooms, so that they do not all open together."
+        }
+      },
+      "circuit": {
+        "title": "Add a circuit",
+        "description": "A circuit is a mixing valve that sets the water for the rooms on it. It looks for the lowest water temperature at which its neediest room keeps up, and starts in active mode. Its Mode entity switches it to observe mode, which only calculates, or hands the valve back.",
+        "data": {
+          "name": "Circuit name",
+          "supply_entity": "Supply temperature sensor",
+          "setpoint_entity": "Mixing valve setpoint",
+          "min_setpoint": "Lowest setpoint",
+          "max_setpoint": "Highest setpoint",
+          "rooms": "Rooms on this circuit"
+        },
+        "data_description": {
+          "supply_entity": "The water going into the floors of this circuit. The rooms on it get this water temperature.",
+          "setpoint_entity": "The number entity that sets the mixing valve. Without it the circuit only measures.",
+          "min_setpoint": "The circuit never asks for cooler water.",
+          "max_setpoint": "The circuit never asks for warmer water. The highest water temperature in the shared settings applies as well.",
+          "rooms": "A room chosen here leaves any other circuit. Rooms on no circuit use the water temperature set on the What the Heat page."
         }
       }
     }
@@ -54,20 +94,52 @@
         "data": {
           "outdoor_entity": "Outdoor temperature sensor",
           "pv_entity": "PV power sensor",
+          "heat_pump_entity": "Heat pump",
+          "max_water_temperature": "Highest water temperature",
+          "buffer_top_entity": "Buffer top temperature sensor",
+          "hot_water_entity": "Hot water heating sensor",
+          "fireplace_entity": "Fireplace water jacket temperature sensor",
+          "fireplace_pump_entity": "Fireplace pump",
           "report_entities": "Other entities in the full report"
         },
         "data_description": {
           "outdoor_entity": "Preferably in the shade. Each room learns how much more heat it needs when it is colder outside than usual.",
           "pv_entity": "The current power of a PV installation, preferably read locally. It tells each room how much sun there is, so that the room can learn what the sun does to it.",
+          "heat_pump_entity": "The heat pump's climate entity. While there are circuits, it is switched to heat mode and asked for the water the circuits need, and it goes back to auto mode, its own weather curve, when the integration stops or is handed back. Leave it empty to keep the heat pump on its own.",
+          "max_water_temperature": "Never exceeded, by the heat pump or by any circuit. It protects the floors. At most 38 °C.",
+          "buffer_top_entity": "The temperature at the top of the buffer. While the fireplace burns and the buffer is warm enough, the heat pump waits.",
+          "hot_water_entity": "On, or tank for a three-way valve sensor, while the heat pump heats domestic hot water. The circuits may fall short then, which is not held against the margin.",
+          "fireplace_entity": "A fireplace with a water jacket. A quickly warming jacket means a fire has been lit.",
+          "fireplace_pump_entity": "On while the pump carries heat from the fireplace to the buffer.",
           "report_entities": "Not used for control. Their history goes into the full report, to explain what the rooms do: window sensors, a second thermometer, the power of a computer in a room or anything else."
         }
+      },
+      "circuit": {
+        "title": "Circuit settings",
+        "data": {
+          "supply_entity": "Supply temperature sensor",
+          "setpoint_entity": "Mixing valve setpoint",
+          "min_setpoint": "Lowest setpoint",
+          "max_setpoint": "Highest setpoint",
+          "rooms": "Rooms on this circuit"
+        },
+        "data_description": {
+          "supply_entity": "The water going into the floors of this circuit. The rooms on it get this water temperature.",
+          "setpoint_entity": "The number entity that sets the mixing valve. Without it the circuit only measures.",
+          "min_setpoint": "The circuit never asks for cooler water.",
+          "max_setpoint": "The circuit never asks for warmer water. The highest water temperature in the shared settings applies as well.",
+          "rooms": "A room chosen here leaves any other circuit. Rooms on no circuit use the water temperature set on the What the Heat page."
+        }
       }
+    },
+    "error": {
+      "min_above_max": "The lowest setpoint is above the highest."
     }
   },
   "services": {
     "set_water_temperature": {
       "name": "Set water temperature",
-      "description": "Sets the temperature of the water going into the floors, for all rooms. It only tells the controller what the water temperature is, and changes nothing on the heat source.",
+      "description": "Sets the temperature of the water going into the floors, for the rooms on no circuit. It only tells the controller what the water temperature is, and changes nothing on the heat source.",
       "fields": {
         "temperature": {
           "name": "Temperature",
@@ -78,11 +150,34 @@
   },
   "entity": {
     "binary_sensor": {
-      "valve_requested": { "name": "Valve requested", "state": { "on": "Open", "off": "Closed" } },
-      "problem": { "name": "Problem" }
+      "valve_requested": {
+        "name": "Valve requested",
+        "state": {
+          "on": "Open",
+          "off": "Closed"
+        }
+      },
+      "problem": {
+        "name": "Problem"
+      },
+      "circuit_problem": {
+        "name": "Problem"
+      },
+      "heat_source_problem": {
+        "name": "Problem"
+      },
+      "fire": {
+        "name": "Fire",
+        "state": {
+          "on": "Burning",
+          "off": "Out"
+        }
+      }
     },
     "button": {
-      "reset_learning": { "name": "Reset learning" }
+      "reset_learning": {
+        "name": "Reset learning"
+      }
     },
     "climate": {
       "zone": {
@@ -98,7 +193,9 @@
       }
     },
     "number": {
-      "target": { "name": "Target" }
+      "target": {
+        "name": "Target"
+      }
     },
     "select": {
       "mode": {
@@ -107,6 +204,22 @@
           "observe": "Observe",
           "active": "Active",
           "handback": "Hand back to thermostat"
+        }
+      },
+      "circuit_mode": {
+        "name": "Mode",
+        "state": {
+          "observe": "Observe",
+          "active": "Active",
+          "handback": "Hand back"
+        }
+      },
+      "heat_source_mode": {
+        "name": "Mode",
+        "state": {
+          "observe": "Observe",
+          "active": "Active",
+          "handback": "Hand back"
         }
       }
     },
@@ -120,20 +233,83 @@
           "handback": "Handed back"
         }
       },
-      "duty": { "name": "Duty" },
-      "requested_setpoint": { "name": "Requested setpoint" },
-      "filtered_temperature": { "name": "Filtered temperature" },
-      "time_in_band_today": { "name": "Time in band today" },
-      "rms_deviation_today": { "name": "RMS deviation today" },
-      "heating_today": { "name": "Heating today" },
-      "longest_closed_today": { "name": "Longest closed today" },
-      "learned_demand": { "name": "Learned demand" },
-      "sun_correction": { "name": "Sun correction" },
-      "outdoor_correction": { "name": "Outdoor correction" },
-      "integral": { "name": "Integral" },
-      "water_temperature": { "name": "Water temperature" },
-      "setpoint_writes": { "name": "Setpoint writes" },
-      "resends": { "name": "Resent commands" }
+      "duty": {
+        "name": "Duty"
+      },
+      "requested_setpoint": {
+        "name": "Requested setpoint"
+      },
+      "filtered_temperature": {
+        "name": "Filtered temperature"
+      },
+      "time_in_band_today": {
+        "name": "Time in band today"
+      },
+      "rms_deviation_today": {
+        "name": "RMS deviation today"
+      },
+      "heating_today": {
+        "name": "Heating today"
+      },
+      "longest_closed_today": {
+        "name": "Longest closed today"
+      },
+      "learned_demand": {
+        "name": "Learned demand"
+      },
+      "sun_correction": {
+        "name": "Sun correction"
+      },
+      "outdoor_correction": {
+        "name": "Outdoor correction"
+      },
+      "fire_correction": {
+        "name": "Fire correction"
+      },
+      "integral": {
+        "name": "Integral"
+      },
+      "water_temperature": {
+        "name": "Water temperature"
+      },
+      "setpoint_writes": {
+        "name": "Setpoint writes"
+      },
+      "resends": {
+        "name": "Resent commands"
+      },
+      "circuit_setpoint": {
+        "name": "Requested setpoint"
+      },
+      "circuit_water": {
+        "name": "Water temperature"
+      },
+      "circuit_status": {
+        "name": "Status",
+        "state": {
+          "normal": "Normal",
+          "below_setpoint": "Below setpoint",
+          "no_readings": "No readings"
+        }
+      },
+      "circuit_writes": {
+        "name": "Setpoint writes"
+      },
+      "heat_pump_target": {
+        "name": "Heat pump water temperature"
+      },
+      "heat_source_status": {
+        "name": "Status",
+        "state": {
+          "normal": "Normal",
+          "fire": "Fire covers the need",
+          "at_limit": "At the highest water temperature",
+          "handed_back": "Handed back"
+        }
+      },
+      "heat_source_writes": {
+        "name": "Heat pump writes"
+      }
     }
   }
 }

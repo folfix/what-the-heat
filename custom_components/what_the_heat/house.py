@@ -1,0 +1,216 @@
+"""The heat source of the whole house: the fireplace, the buffer and the heat pump.
+
+It runs with the shared settings entry. Every minute it works out whether the fireplace
+burns, for the rooms, and asks the heat pump for the water the circuits need.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from datetime import timedelta
+from typing import TYPE_CHECKING, Any
+
+import voluptuous as vol
+from homeassistant.components import persistent_notification
+from homeassistant.components.climate import (
+    ATTR_HVAC_MODE,
+    ATTR_HVAC_MODES,
+    ATTR_MAX_TEMP,
+    ATTR_MIN_TEMP,
+    SERVICE_SET_HVAC_MODE,
+    SERVICE_SET_TEMPERATURE,
+)
+from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
+from homeassistant.const import ATTR_ENTITY_ID, ATTR_TEMPERATURE, STATE_ON
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.storage import Store
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.util import dt as dt_util
+
+from .const import DOMAIN, HOT_WATER_STATES, SAVE_INTERVAL_S, STORAGE_VERSION, UPDATE_INTERVAL_S
+from .coordinator import _number, available_state, read_number
+from .core.heat_source import (
+    NOT_FOLLOWING,
+    CircuitNeed,
+    HeatPumpReading,
+    HeatSourceCommand,
+    HeatSourceCommandKind,
+    HeatSourceConfig,
+    HeatSourceRunner,
+    HeatSourceStep,
+)
+from .core.runner import Mode
+from .settings import GlobalSettings
+
+if TYPE_CHECKING:
+    from homeassistant.config_entries import ConfigEntry
+
+LOGGER = logging.getLogger(__package__)
+
+
+@dataclass(frozen=True)
+class HouseData:
+    """The latest state of the heat source, for the entities."""
+
+    step: HeatSourceStep | None  # None without a heat pump
+    reading: HeatPumpReading | None
+    fire: bool | None
+    jacket: float | None
+    fire_pump: bool | None
+    buffer_top: float | None
+    hot_water: bool | None
+
+
+def read_heat_pump(hass: HomeAssistant, entity_id: str) -> HeatPumpReading:
+    """Translate the heat pump's climate entity. Everything is empty while it is unavailable."""
+    state = available_state(hass, entity_id)
+    if state is None:
+        return HeatPumpReading()
+    attributes = state.attributes
+    return HeatPumpReading(
+        hvac_mode=state.state,
+        target=_number(attributes.get(ATTR_TEMPERATURE)),
+        hvac_modes=tuple(str(mode) for mode in attributes.get(ATTR_HVAC_MODES) or ()),
+        min_temp=_number(attributes.get(ATTR_MIN_TEMP)),
+        max_temp=_number(attributes.get(ATTR_MAX_TEMP)),
+    )
+
+
+class HouseCoordinator(DataUpdateCoordinator[HouseData]):
+    """Runs the heat source every minute. Failures are logged and retried, never raised."""
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry, settings: GlobalSettings) -> None:
+        super().__init__(
+            hass,
+            LOGGER,
+            config_entry=entry,
+            name="Heat source",
+            update_interval=timedelta(seconds=UPDATE_INTERVAL_S),
+        )
+        self.settings = settings
+        self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, f"{DOMAIN}.heat_source")
+        self.runner: HeatSourceRunner
+        self._last_save_s = dt_util.utcnow().timestamp()
+        self._notified = False
+
+    @property
+    def has_heat_pump(self) -> bool:
+        """Return whether a heat pump is configured."""
+        return self.settings.heat_pump_entity is not None
+
+    async def async_load(self) -> None:
+        """Restore the state saved before a restart."""
+        stored = (await self._store.async_load() or {}).get("runner", {})
+        self.runner = HeatSourceRunner(
+            HeatSourceConfig(max_water=self.settings.max_water),
+            Mode(stored.get("mode", Mode.ACTIVE.value)),
+            margin=stored.get("margin"),
+            writes=stored.get("writes", 0),
+        )
+
+    def snapshot(self) -> dict[str, Any]:
+        """Return everything worth keeping across a restart."""
+        return {"runner": self.runner.snapshot()}
+
+    def _needs(self) -> list[CircuitNeed]:
+        from .circuit_coordinator import running_circuits  # noqa: PLC0415
+
+        needs = []
+        for circuit in running_circuits(self.hass):
+            data = circuit.data
+            if data is not None and data.step.need is not None:
+                needs.append(CircuitNeed(data.step.need, data.step.below))
+        return needs
+
+    def _read_on(self, entity_id: str | None) -> bool | None:
+        state = available_state(self.hass, entity_id)
+        return None if state is None else state.state == STATE_ON
+
+    async def _async_update_data(self) -> HouseData:
+        settings = self.settings
+        now_s = dt_util.utcnow().timestamp()
+        jacket = read_number(self.hass, settings.fireplace_entity)
+        fire_pump = self._read_on(settings.fireplace_pump_entity)
+        fire = settings.fire.update(now_s, jacket, fire_pump) if settings.has_fireplace else None
+        if fire:
+            settings.save_soon()
+        buffer_top = read_number(self.hass, settings.buffer_entity)
+        hot_water_state = available_state(self.hass, settings.hot_water_entity)
+        hot_water = None if hot_water_state is None else hot_water_state.state in HOT_WATER_STATES
+        step = reading = None
+        if settings.heat_pump_entity is not None:
+            reading = read_heat_pump(self.hass, settings.heat_pump_entity)
+            step = self.runner.step(now_s, self._needs(), reading, buffer_top, hot_water, fire)
+            LOGGER.debug(
+                "heat source: mode=%s status=%s need=%s margin=%s target=%s pump=%s/%s buffer=%s hot_water=%s fire=%s commands=%d",
+                step.mode.value,
+                step.status.value,
+                step.need,
+                step.margin,
+                step.target,
+                reading.hvac_mode,
+                reading.target,
+                buffer_top,
+                hot_water,
+                fire,
+                len(step.commands),
+            )
+            for command in step.commands:
+                await self._async_execute(command)
+            self._update_notification(NOT_FOLLOWING in step.problems)
+            if now_s - self._last_save_s >= SAVE_INTERVAL_S:
+                self._last_save_s = now_s
+                self._store.async_delay_save(self.snapshot, 1)
+        return HouseData(step, reading, fire, jacket, fire_pump, buffer_top, hot_water)
+
+    async def _async_execute(self, command: HeatSourceCommand) -> None:
+        entity_id = self.settings.heat_pump_entity
+        if command.kind is HeatSourceCommandKind.SET_MODE:
+            service, data = SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: command.mode}
+        else:
+            service, data = SERVICE_SET_TEMPERATURE, {ATTR_TEMPERATURE: command.temperature}
+        LOGGER.info("%s: %s %s", entity_id, service, data)
+        try:
+            await self.hass.services.async_call(
+                CLIMATE_DOMAIN, service, {ATTR_ENTITY_ID: entity_id, **data}, blocking=True
+            )
+        except (HomeAssistantError, ValueError, vol.Invalid) as err:
+            LOGGER.warning("Command to %s failed: %s", entity_id, err)
+
+    def _update_notification(self, not_following: bool) -> None:
+        if not_following == self._notified:
+            return
+        self._notified = not_following
+        notification_id = f"{DOMAIN}_heat_source"
+        if not not_following:
+            persistent_notification.async_dismiss(self.hass, notification_id)
+            return
+        LOGGER.warning("%s does not follow commands", self.settings.heat_pump_entity)
+        persistent_notification.async_create(
+            self.hass,
+            "The heat pump is not following commands.",
+            title="What the Heat: heat source",
+            notification_id=notification_id,
+        )
+
+    async def async_set_mode(self, mode: Mode) -> None:
+        """Change who is in charge of the heat pump, and act on it right away."""
+        LOGGER.info("heat source: mode %s -> %s", self.runner.mode.value, mode.value)
+        self.runner.set_mode(mode)
+        await self.async_refresh()
+        await self._store.async_save(self.snapshot())
+
+    async def async_release(self) -> None:
+        """Stop controlling the heat pump and give it back its own mode, usually its weather curve."""
+        await self._store.async_save(self.snapshot())
+        self.settings.fire.update(dt_util.utcnow().timestamp(), None, None)
+        persistent_notification.async_dismiss(self.hass, f"{DOMAIN}_heat_source")
+        entity_id = self.settings.heat_pump_entity
+        if entity_id is None or self.runner.mode is not Mode.ACTIVE:
+            return
+        reading = read_heat_pump(self.hass, entity_id)
+        fallback = self.runner.config.fallback_mode
+        if reading.hvac_mode == self.runner.config.control_mode and (not reading.hvac_modes or fallback in reading.hvac_modes):
+            await self._async_execute(HeatSourceCommand(HeatSourceCommandKind.SET_MODE, mode=fallback))

@@ -1,0 +1,283 @@
+"""Circuits, the heat pump and the fireplace inside Home Assistant, with stand-in entities."""
+
+import pytest
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.setup import async_setup_component
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_mock_service
+
+from custom_components.what_the_heat.const import (
+    CONF_BUFFER_ENTITY,
+    CONF_FIREPLACE_ENTITY,
+    CONF_FIREPLACE_PUMP_ENTITY,
+    CONF_HEAT_PUMP_ENTITY,
+    CONF_HOT_WATER_ENTITY,
+    CONF_KIND,
+    CONF_MAX_SETPOINT,
+    CONF_MAX_WATER,
+    CONF_MIN_SETPOINT,
+    CONF_ROOMS,
+    CONF_SETPOINT_ENTITY,
+    CONF_SUPPLY_ENTITY,
+    DOMAIN,
+    KIND_CIRCUIT,
+)
+from custom_components.what_the_heat.coordinator import merged_config
+from custom_components.what_the_heat.report import async_build_report
+
+from test_integration import THERMOSTAT, add_room, add_settings, set_thermostat, start_flow, tick
+
+SUPPLY = "sensor.basement_supply"
+VALVE = "number.basement_setpoint"
+HEAT_PUMP = "climate.heat_pump"
+BUFFER = "sensor.buffer_top"
+HOT_WATER = "sensor.three_way_valve"
+JACKET = "sensor.fireplace_jacket"
+FIRE_PUMP = "binary_sensor.fireplace_pump"
+CIRCUIT_SETPOINT = "sensor.basement_requested_setpoint"
+CIRCUIT_WATER = "sensor.basement_water_temperature"
+CIRCUIT_MODE = "select.basement_mode"
+ROOM_WATER = "sensor.pilot_water_temperature"
+TARGET = "sensor.heat_source_heat_pump_water_temperature"
+STATUS = "sensor.heat_source_status"
+SOURCE_MODE = "select.heat_source_mode"
+FIRE = "binary_sensor.heat_source_fire"
+FIRE_CORRECTION = "sensor.pilot_fire_correction"
+MODES = ["off", "auto", "cool", "heat"]
+
+
+def set_valve(hass: HomeAssistant, setpoint: float = 32.0, supply: float = 31.5, entity_id: str = VALVE) -> None:
+    hass.states.async_set(entity_id, str(setpoint), {"min": 10, "max": 50, "step": 1})
+    hass.states.async_set(SUPPLY, str(supply), {"unit_of_measurement": "°C", "device_class": "temperature"})
+
+
+def set_heat_pump(hass: HomeAssistant, mode: str = "auto", target: float | None = None) -> None:
+    attributes = {"hvac_modes": MODES, "min_temp": 25, "max_temp": 55, "current_temperature": 33.0}
+    if mode == "heat":
+        attributes["temperature"] = target
+    hass.states.async_set(HEAT_PUMP, mode, attributes)
+
+
+@pytest.fixture
+async def set_value_calls(hass: HomeAssistant):
+    assert await async_setup_component(hass, "number", {})
+    return async_mock_service(hass, "number", "set_value")
+
+
+@pytest.fixture
+async def climate_calls(hass: HomeAssistant):
+    assert await async_setup_component(hass, "climate", {})
+    return {
+        "mode": async_mock_service(hass, "climate", "set_hvac_mode"),
+        "temperature": async_mock_service(hass, "climate", "set_temperature"),
+    }
+
+
+async def add_circuit(hass: HomeAssistant, rooms: list[str], title: str = "Basement", **overrides) -> MockConfigEntry:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title=title,
+        unique_id=f"circuit:{overrides.get(CONF_SUPPLY_ENTITY, SUPPLY)}",
+        data={CONF_KIND: KIND_CIRCUIT},
+        options={
+            CONF_SUPPLY_ENTITY: SUPPLY,
+            CONF_SETPOINT_ENTITY: VALVE,
+            CONF_MIN_SETPOINT: 25,
+            CONF_MAX_SETPOINT: 38,
+            CONF_ROOMS: rooms,
+            **overrides,
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry
+
+
+async def test_add_a_circuit_with_its_rooms_through_the_form(hass: HomeAssistant, set_value_calls) -> None:
+    set_thermostat(hass)
+    set_valve(hass)
+    await add_settings(hass)
+    room = await add_room(hass)
+    result = await start_flow(hass, "circuit")
+    assert result["step_id"] == "circuit"
+    form = {
+        "name": "Basement",
+        CONF_SUPPLY_ENTITY: SUPPLY,
+        CONF_SETPOINT_ENTITY: VALVE,
+        CONF_MIN_SETPOINT: 25,
+        CONF_MAX_SETPOINT: 36,
+        CONF_ROOMS: [room.entry_id],
+    }
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {**form, CONF_MIN_SETPOINT: 37})
+    assert result["errors"] == {CONF_MIN_SETPOINT: "min_above_max"}
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], form)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "Basement"
+    await hass.async_block_till_done()
+    assert hass.states.get(CIRCUIT_MODE).state == "active"
+    assert hass.states.get(CIRCUIT_SETPOINT).state == "32.0"
+    assert hass.states.get(CIRCUIT_WATER).state == "31.5"
+    await tick(hass, room)
+    water = hass.states.get(ROOM_WATER)
+    assert water.state == "31.5"
+    assert water.attributes["circuit"] == "Basement"
+    assert set_value_calls == []
+
+
+async def test_a_room_on_no_circuit_uses_the_page_setting(hass: HomeAssistant) -> None:
+    set_thermostat(hass)
+    set_valve(hass)
+    await add_settings(hass)
+    room = await add_room(hass)
+    await add_circuit(hass, [])
+    await tick(hass, room)
+    assert hass.states.get(ROOM_WATER).state == "30.0"
+
+
+async def test_a_valve_set_above_the_limit_is_brought_down(hass: HomeAssistant, set_value_calls) -> None:
+    set_valve(hass, setpoint=40.0)
+    await add_settings(hass, **{CONF_MAX_WATER: 36})
+    await add_circuit(hass, [])
+    assert set_value_calls[-1].data == {"entity_id": VALVE, "value": 36.0}
+
+
+async def test_a_room_chosen_for_another_circuit_leaves_the_first(hass: HomeAssistant) -> None:
+    set_thermostat(hass)
+    set_valve(hass)
+    await add_settings(hass)
+    room = await add_room(hass)
+    first = await add_circuit(hass, [room.entry_id])
+    set_valve(hass, entity_id="number.ground_setpoint")
+    hass.states.async_set("sensor.ground_supply", "33.0")
+    result = await start_flow(hass, "circuit")
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            "name": "Ground floor",
+            CONF_SUPPLY_ENTITY: "sensor.ground_supply",
+            CONF_MIN_SETPOINT: 25,
+            CONF_MAX_SETPOINT: 38,
+            CONF_ROOMS: [room.entry_id],
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert merged_config(first)[CONF_ROOMS] == []
+
+
+async def test_the_heat_pump_is_switched_to_heat_and_asked_for_the_need(hass: HomeAssistant, climate_calls) -> None:
+    set_valve(hass)
+    set_heat_pump(hass, "auto")
+    settings = await add_settings(hass, **{CONF_HEAT_PUMP_ENTITY: HEAT_PUMP})
+    await add_circuit(hass, [])
+    await tick(hass, settings)
+    assert climate_calls["mode"][-1].data == {"entity_id": HEAT_PUMP, "hvac_mode": "heat"}
+    set_heat_pump(hass, "heat", 30)
+    await tick(hass, settings)
+    assert climate_calls["temperature"][-1].data == {"entity_id": HEAT_PUMP, "temperature": 35.0}
+    target = hass.states.get(TARGET)
+    assert target.state == "35.0"
+    assert target.attributes["need"] == 32.0
+    assert target.attributes["margin"] == 3.0
+    assert hass.states.get(STATUS).state == "normal"
+    assert hass.states.get(SOURCE_MODE).state == "active"
+
+
+async def test_the_heat_pump_never_gets_more_than_the_highest_water(hass: HomeAssistant, climate_calls) -> None:
+    set_valve(hass, setpoint=34.0)
+    set_heat_pump(hass, "heat", 30)
+    settings = await add_settings(hass, **{CONF_HEAT_PUMP_ENTITY: HEAT_PUMP, CONF_MAX_WATER: 36})
+    await add_circuit(hass, [])
+    await tick(hass, settings)
+    assert climate_calls["temperature"][-1].data["temperature"] == 36.0
+
+
+async def test_without_circuits_the_heat_pump_is_left_alone(hass: HomeAssistant, climate_calls) -> None:
+    set_heat_pump(hass, "auto")
+    settings = await add_settings(hass, **{CONF_HEAT_PUMP_ENTITY: HEAT_PUMP})
+    await tick(hass, settings)
+    assert climate_calls["mode"] == []
+    assert hass.states.get(STATUS).state == "handed_back"
+
+
+async def test_unloading_gives_the_heat_pump_its_curve_back(hass: HomeAssistant, climate_calls) -> None:
+    set_valve(hass)
+    set_heat_pump(hass, "heat", 35)
+    settings = await add_settings(hass, **{CONF_HEAT_PUMP_ENTITY: HEAT_PUMP})
+    await add_circuit(hass, [])
+    await tick(hass, settings)
+    assert await hass.config_entries.async_unload(settings.entry_id)
+    await hass.async_block_till_done()
+    assert climate_calls["mode"][-1].data == {"entity_id": HEAT_PUMP, "hvac_mode": "auto"}
+
+
+async def test_hand_back_mode_gives_the_heat_pump_its_curve_back(hass: HomeAssistant, climate_calls) -> None:
+    set_valve(hass)
+    set_heat_pump(hass, "heat", 35)
+    await add_settings(hass, **{CONF_HEAT_PUMP_ENTITY: HEAT_PUMP})
+    await add_circuit(hass, [])
+    await hass.services.async_call("select", "select_option", {"entity_id": SOURCE_MODE, "option": "handback"}, blocking=True)
+    await hass.async_block_till_done()
+    assert climate_calls["mode"][-1].data["hvac_mode"] == "auto"
+
+
+async def test_the_fire_lets_the_heat_pump_wait_and_reaches_the_rooms(hass: HomeAssistant, climate_calls) -> None:
+    set_thermostat(hass)
+    set_valve(hass)
+    set_heat_pump(hass, "heat", 35)
+    hass.states.async_set(BUFFER, "34.0")
+    hass.states.async_set(JACKET, "52.0")
+    hass.states.async_set(FIRE_PUMP, "on")
+    hass.states.async_set(HOT_WATER, "room")
+    settings = await add_settings(
+        hass,
+        **{
+            CONF_HEAT_PUMP_ENTITY: HEAT_PUMP,
+            CONF_BUFFER_ENTITY: BUFFER,
+            CONF_HOT_WATER_ENTITY: HOT_WATER,
+            CONF_FIREPLACE_ENTITY: JACKET,
+            CONF_FIREPLACE_PUMP_ENTITY: FIRE_PUMP,
+        },
+    )
+    room = await add_room(hass)
+    await add_circuit(hass, [room.entry_id])
+    await tick(hass, settings)
+    assert hass.states.get(FIRE).state == "on"
+    assert hass.states.get(FIRE).attributes["jacket_temperature"] == 52.0
+    assert hass.states.get(STATUS).state == "fire"
+    assert climate_calls["temperature"][-1].data["temperature"] == 25.0
+    assert hass.states.get(TARGET).attributes["hot_water"] is False
+    await tick(hass, room)
+    correction = hass.states.get(FIRE_CORRECTION)
+    assert correction.state == "0.0"
+    assert correction.attributes["burning"] is True
+
+
+async def test_without_a_fireplace_the_rooms_know_nothing_about_fire(hass: HomeAssistant) -> None:
+    set_thermostat(hass)
+    await add_settings(hass)
+    room = await add_room(hass)
+    await tick(hass, room)
+    assert hass.states.get(FIRE_CORRECTION).state == "unknown"
+    assert hass.states.get(FIRE) is None
+
+
+async def test_the_report_holds_the_circuits_and_the_heat_source(hass: HomeAssistant) -> None:
+    set_thermostat(hass)
+    set_valve(hass)
+    set_heat_pump(hass, "heat", 35)
+    await add_settings(hass, **{CONF_HEAT_PUMP_ENTITY: HEAT_PUMP, CONF_BUFFER_ENTITY: BUFFER})
+    room = await add_room(hass)
+    await add_circuit(hass, [room.entry_id])
+    report = await async_build_report(hass)
+    circuit = report["circuits"][0]
+    assert circuit["title"] == "Basement"
+    assert circuit["config"][CONF_ROOMS] == [room.entry_id]
+    assert circuit["entities"]["circuit_setpoint"] == CIRCUIT_SETPOINT
+    assert report["heat_source"]["runner"]["mode"] == "active"
+    assert report["rooms"][0]["thermostat"] == THERMOSTAT
+    columns = report["report"]["history_columns"]
+    assert columns[HEAT_PUMP] == ["time", "state", "temperature", "current_temperature"]
+    assert SUPPLY in columns and VALVE in columns and BUFFER in columns
+    assert columns[CIRCUIT_SETPOINT] == ["time", "state", "valve_setpoint", "highest_duty", "neediest_room"]
