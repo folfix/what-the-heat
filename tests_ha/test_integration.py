@@ -916,6 +916,26 @@ async def test_diagnostics_contain_the_daily_measurements(hass: HomeAssistant) -
     assert shared["heat_source"]["runner"]["mode"] == "active"
 
 
+async def test_a_setpoint_changed_on_the_wall_moves_the_target(
+    hass: HomeAssistant, set_temperature_calls, freezer, caplog
+) -> None:
+    set_thermostat(hass, temperature=20.0, setpoint=19.0, action="heating")
+    entry = await add_room(hass)
+    assert set_temperature_calls[-1].data["temperature"] == 24.0
+    set_thermostat(hass, temperature=20.0, setpoint=24.0, action="heating")
+    freezer.tick(timedelta(minutes=3))
+    await tick(hass, entry)
+    count = len(set_temperature_calls)
+    # One step down on the wall: 23.5 instead of the 24 sent.
+    set_thermostat(hass, temperature=20.0, setpoint=23.5, action="heating")
+    freezer.tick(timedelta(seconds=61))
+    await tick(hass, entry)
+    assert hass.states.get(TARGET).state == "20.5"
+    assert hass.states.get(ROOM).attributes["temperature"] == 20.5
+    assert len(set_temperature_calls) == count
+    assert "target 21.0 -> 20.5, changed on the thermostat" in caplog.text
+
+
 async def test_state_is_saved_regularly(hass: HomeAssistant, hass_storage, freezer) -> None:
     set_thermostat(hass)
     entry = await add_room(hass)

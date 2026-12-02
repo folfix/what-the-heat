@@ -45,8 +45,11 @@ from .const import (
     DOMAIN,
     LEGACY_SETTINGS,
     MAX_LOG_STEP_S,
+    MAX_TARGET,
+    MIN_TARGET,
     SAVE_INTERVAL_S,
     STORAGE_VERSION,
+    TARGET_STEP,
     UPDATE_INTERVAL_S,
 )
 from .core.daily import DailyLog
@@ -188,7 +191,12 @@ class ZoneCoordinator(DataUpdateCoordinator[ZoneData]):
         target = state.get("target", self._config.get(CONF_TARGET, DEFAULT_TARGET))
         phase_minutes = self._config.get(CONF_PHASE_OFFSET, DEFAULT_PHASE_OFFSET)
         self.runner = ZoneRunner(
-            RunnerConfig(zone=ZoneConfig(target=target, phase_offset_s=phase_minutes * 60.0)),
+            RunnerConfig(
+                zone=ZoneConfig(target=target, phase_offset_s=phase_minutes * 60.0),
+                min_target=MIN_TARGET,
+                max_target=MAX_TARGET,
+                target_step=TARGET_STEP,
+            ),
             Mode(state.get("mode", Mode.ACTIVE.value)),
             integral=state.get("integral", 0.0),
             carry_s=state.get("carry_s", 0.0),
@@ -252,6 +260,13 @@ class ZoneCoordinator(DataUpdateCoordinator[ZoneData]):
             decision.setpoint,
             len(step.commands),
         )
+        if step.target_before_change is not None:
+            LOGGER.info(
+                "%s: target %s -> %s, changed on the thermostat", self._thermostat, step.target_before_change, self.runner.target
+            )
+            # Saved at once, so that a restart does not lose what someone set on the wall.
+            self._last_save_s = now_s
+            self._store.async_delay_save(self.snapshot, 1)
         for command in step.commands:
             await self._async_execute(command)
         dt_s = 0.0 if self._last_step_s is None else min(now_s - self._last_step_s, MAX_LOG_STEP_S)

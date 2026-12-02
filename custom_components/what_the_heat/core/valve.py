@@ -84,6 +84,10 @@ class ValveWatchdog:
         """Return the setpoint most recently commanded."""
         return self._commanded
 
+    def settled(self, now_s: float) -> bool:
+        """Return whether the latest command has had time to reach the thermostat."""
+        return self._commanded is not None and now_s >= self._commanded_at_s + self._config.grace_s
+
     @property
     def mismatches(self) -> int:
         """Return the number of consecutive failed checks."""

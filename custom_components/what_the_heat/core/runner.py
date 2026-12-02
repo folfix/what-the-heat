@@ -81,6 +81,10 @@ class RunnerConfig:
     heating_share_time_constant_s: float = 24 * 3600.0
     min_learning_s: float = 6 * 3600.0
     seed_max_error: float = 0.5
+    # A target taken over from the thermostat stays within these.
+    min_target: float = 5.0
+    max_target: float = 30.0
+    target_step: float = 0.5
 
 
 @dataclass(frozen=True)
@@ -120,6 +124,8 @@ class RunnerStep:
     writes: int
     resends: int
     new_writes: int
+    # The target before a change made on the thermostat itself during this step, if there was one.
+    target_before_change: float | None = None
 
 
 class ZoneRunner:
@@ -133,7 +139,16 @@ class ZoneRunner:
     With a share of full sun from PV, the room learns what the sun does to it while in
     active mode, and once it has learned enough, opens the valve less while the sun shines.
     With an outdoor temperature, it also learns how much more heat it needs when it is
-    colder outside than usual. While the fireplace burns, it learns how much less heat it
+    colder outside than usual.
+
+    A setpoint changed on the thermostat itself, on the wall or in its own app, moves the
+    target by the same amount. The wall shows the open or closed setpoint, a few degrees
+    above or below the target, so one step up there means half a degree warmer, whatever the
+    display showed. A setpoint counts as changed by hand when it is none of those the
+    controller sent or handed back, after the thermostat had taken the latest command. In
+    observe mode the thermostat regulates on its own, so the target takes its new setpoint.
+
+    While the fireplace burns, it learns how much less heat it
     needs then, and the learning of the sun and the weather pauses, since the fire would
     pass for either.
     """
@@ -170,6 +185,9 @@ class ZoneRunner:
         self._last_step_s: float | None = None
         self._last_temperature: float | None = None
         self._last_water: float | None = None
+        self._previous_commanded: float | None = None
+        self._confirmed = False
+        self._seen_setpoint: float | None = None
         self._next_heat_mode_s = 0.0
         self._heat_mode_tries = 0
 
@@ -207,6 +225,8 @@ class ZoneRunner:
             self._learned_s = 0.0 if seed is None else self._observed_s
         self._mode = mode
         self._watchdog = ValveWatchdog(self._config.watchdog)
+        self._previous_commanded = None
+        self._confirmed = False
         self._heat_mode_tries = 0
         self._next_heat_mode_s = 0.0
 
@@ -283,6 +303,8 @@ class ZoneRunner:
         dt_s = 0.0 if self._last_step_s is None else now_s - self._last_step_s
         self._last_step_s = now_s
         writes_before = self._writes
+        target_before = self.target
+        changed = self._follow_thermostat(now_s, reading)
         self._outdoor.update(outdoor, dt_s)
         self._controller.set_device_limits(reading.min_temp, reading.max_temp, reading.setpoint_step)
         decision = self._controller.step(
@@ -321,7 +343,45 @@ class ZoneRunner:
             self._writes,
             self._resends,
             self._writes - writes_before,
+            target_before if changed else None,
         )
+
+    def _follow_thermostat(self, now_s: float, reading: ThermostatReading) -> bool:
+        """Take over a setpoint changed on the thermostat itself. Return whether the target changed."""
+        setpoint = reading.setpoint
+        if setpoint is None:
+            return False
+        if self._mode is Mode.OBSERVE:
+            seen, self._seen_setpoint = self._seen_setpoint, setpoint
+            if seen is None or abs(setpoint - seen) < 0.01:
+                return False
+            return self._set_target(setpoint)
+        self._seen_setpoint = setpoint
+        commanded = self._watchdog.commanded
+        if commanded is None:
+            return False
+        if abs(setpoint - commanded) < 0.01:
+            # Read straight after a write it may be an optimistic value, so it counts only later.
+            if self._watchdog.settled(now_s):
+                self._confirmed = True
+            return False
+        known = (self._previous_commanded, self._controller.target)
+        if not self._confirmed or any(value is not None and abs(setpoint - value) < 0.01 for value in known):
+            # A command that did not arrive, or the plain target handed back before.
+            return False
+        changed = self._set_target(self.target + setpoint - commanded)
+        # The thermostat already holds this setpoint, which belongs to the new target.
+        self._watchdog.command(now_s, setpoint)
+        return changed
+
+    def _set_target(self, value: float) -> bool:
+        config = self._config
+        target = round(value / config.target_step) * config.target_step
+        target = min(config.max_target, max(config.min_target, target))
+        if abs(target - self.target) < 0.01:
+            return False
+        self.target = target
+        return True
 
     def _track_heating(self, reading: ThermostatReading, water_temperature: float | None, dt_s: float) -> None:
         is_heating = reading.is_heating
@@ -360,6 +420,8 @@ class ZoneRunner:
         if desired != self._watchdog.commanded:
             if reading.setpoint != desired:
                 self._send(commands, desired)
+            self._previous_commanded = self._watchdog.commanded
+            self._confirmed = False
             self._watchdog.command(now_s, desired)
         else:
             verdict = self._watchdog.check(now_s, reading.setpoint, reading.is_heating, reading.temperature)

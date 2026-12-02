@@ -196,7 +196,7 @@ Worked example with `k1 = 0.27`, `k3 = 0.94`, target 21 °C, 3 °C outdoors: `L 
 - Control uses the setpoint only. `hvac_mode` stays on `heat`, in manual mode, with no device schedule.
 - Commands are tagged with a context so that user changes can be recognised.
 - The watchdog compares the commanded state with later reads and `hvac_action`, retries, and raises an alert after 3 consecutive mismatches. The commanded state is stored by the controller, separately from what is read back.
-- Wall display and manual changes: the display shows the setpoint alternating around the target. For now the watchdog overwrites a manual change on the wall. Proposed handling: treat it as shifting the target by the same difference. **[TODO]** decide, or use the `Lock` entity.
+- Wall display and manual changes: the display shows the open or closed setpoint, target ±3 °C. A setpoint changed on the thermostat itself, on the wall or in its own app, moves the target by the same amount (owner decision, 2026-12-02), so one step up means half a degree warmer whatever the display showed, and the display keeps what was set until the valve next switches. A setpoint counts as changed by hand when it is none of the latest command, the one before it and the plain target, and only once the thermostat has reported the latest command after the 2 minute grace period, so a command that did not arrive is sent again instead of being taken for a change. The target stays within 5-30 °C. In hand back mode the target becomes the new setpoint, and in observe mode it follows the thermostat's setpoint, since the thermostat regulates on its own then. The device's presets were considered as the marker: the wall would still show target ±3 °C, what a step does in a preset was not known, and switching presets and keeping their temperatures in step would cost writes of its own.
 
 ### 6.4 L1: zone
 
@@ -585,11 +585,10 @@ All based on what can be measured: air temperature and valve state.
 1. Other rooms: name, `climate` entity, target temperature.
 2. Manifold pump behaviour with all loops closed.
 3. Actuator type and travel time.
-4. Handling of manual changes on the wall thermostat.
-5. Window sensors, if any.
-6. Target comfort tolerance.
-7. Dashboard requirements.
-8. Repository license.
+4. Window sensors, if any.
+5. Target comfort tolerance.
+6. Dashboard requirements.
+7. Repository license.
 
 ---
 
@@ -600,6 +599,7 @@ All based on what can be measured: air temperature and valve state.
 | Built from scratch, with existing projects as references | Owner decision |
 | Home Assistant custom integration in Python | All layers in one codebase, first-class entities, restore state, existing test tooling |
 | Control through thermostat setpoints in a ±3 °C band | Safe when the software is not running, and wide enough to switch a thermostat with a dead zone of up to 2.5 °C |
+| A setpoint changed on the thermostat moves the target by the same amount | Owner decision: the wall stays usable. Taking the new setpoint as the target would make a step up on a closed valve's display a colder target. |
 | No floor temperature anywhere in the control path | No sensors exist, and simulation shows it is not needed |
 | Learning through small per-room layers rather than a neural network | Limited data, explainability, safety |
 | ~~No reading or control of the buffer or heat pump, and one global water temperature~~ | Owner decision, replaced on 2026-12-02 |

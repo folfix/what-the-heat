@@ -2,6 +2,12 @@
 
 Each version is also a GitHub release with the same notes, which Home Assistant shows when it offers the update.
 
+## 0.13.0
+
+- **Changing the target on the thermostat.** A setpoint changed on the wall, or in the thermostat's own app, moves the room's target by the same amount. The wall shows the open or closed setpoint, 3 °C above or below the target, so one step down there means half a degree cooler, and the display keeps what was set until the valve next opens or closes. Before, the integration overwrote such a change.
+  - In hand back mode the target becomes the new setpoint, and in observe mode it follows the thermostat.
+  - The log shows each such change.
+
 ## 0.12.0
 
 - **Circuits.** **Add entry** now asks whether to add a room or a circuit. A circuit is a mixing valve with its supply temperature sensor, the number entity that sets it, its lowest and highest setpoint, and the rooms on it. A room chosen for one circuit leaves any other.

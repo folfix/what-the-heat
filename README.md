@@ -24,6 +24,10 @@ Each room runs on its own, once a minute:
 
 If everything stops, the thermostat keeps its last setpoint and holds the room near it. Outside that band the thermostat acts on its own, so the room stays safe.
 
+### Changing the target on the thermostat
+
+The thermostat on the wall shows the open or closed setpoint, 3 °C above or below the target. Changing it there, or in the thermostat's own app, moves the room's target by the same amount: one step down is half a degree cooler, whatever the display showed. The display keeps what was set until the valve next opens or closes. A command the thermostat did not take is sent again, not taken for a change. In hand back mode the target becomes the new setpoint, and in observe mode it simply follows the thermostat.
+
 ### Modes
 
 A circuit and the heat source have the same three modes, for the mixing valve and the heat pump.
