@@ -217,7 +217,7 @@ class CircuitRunner:
         dt_s = 0.0 if self._last_step_s is None else max(0.0, now_s - self._last_step_s)
         self._last_step_s = now_s
         step_s = min(dt_s, config.max_step_s)
-        wants_on = self._wants_on(heating or [], step_s)
+        wants_on = self._wants_on(heating or [], step_s, switch_on)
         if switch_on and self._was_on is False:
             self._held_until_s = now_s + config.restart_s
         if switch_on is not None:
@@ -281,9 +281,14 @@ class CircuitRunner:
             wants_on,
         )
 
-    def _wants_on(self, heating: list[bool | None], step_s: float) -> bool:
-        """Return whether the circuit should run: while a room heats, or one is unknown."""
-        if not heating or any(value is not False for value in heating):
+    def _wants_on(self, heating: list[bool | None], step_s: float, switch_on: bool | None) -> bool:
+        """Return whether the circuit should run: while a room heats.
+
+        A room whose state is unknown keeps a running circuit on, but never starts a stopped
+        one, so that a thermostat dropping out for a moment does not start the pump.
+        """
+        unknown_keeps = switch_on is not False and any(value is None for value in heating)
+        if not heating or any(value is True for value in heating) or unknown_keeps:
             self._idle_s = 0.0
             return True
         self._idle_s += step_s

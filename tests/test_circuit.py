@@ -188,6 +188,12 @@ class CircuitSwitchTest(unittest.TestCase):
         self.assertTrue(switch["on"])
         self.assertGreater(step.water, 30.0)
 
+    def test_a_room_with_an_unknown_state_never_starts_a_stopped_circuit(self) -> None:
+        circuit, switch = CircuitRunner(), {"on": False}
+        step = self.run_switch(circuit, [False, None], 3, switch)
+        self.assertFalse(switch["on"])
+        self.assertIsNone(step.switch_command)
+
     def test_observe_mode_never_switches(self) -> None:
         circuit, switch = CircuitRunner(mode=Mode.OBSERVE), {"on": True}
         step = self.run_switch(circuit, [False], 30, switch)

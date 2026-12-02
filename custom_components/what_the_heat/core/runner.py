@@ -350,13 +350,15 @@ class ZoneRunner:
         outdoor: float | None = None,
         fire: bool | None = None,
         fire_recent: bool = False,
+        supply: float | None = None,
     ) -> RunnerStep:
         """Advance by one step and return what should be done.
 
         `sun` is the share of full sun from PV, and `date` and `hour` the solar date and
         hour of the day, which the room needs to learn what the sun does at each hour.
         `outdoor` is the outdoor temperature. `fire` says whether the fireplace burns, and
-        `fire_recent` whether it burns or burnt a short while ago.
+        `fire_recent` whether it burns or burnt a short while ago. `supply` is the water
+        arriving at the floor now, by which the open time is counted.
         """
         dt_s = 0.0 if self._last_step_s is None else now_s - self._last_step_s
         self._last_step_s = now_s
@@ -372,6 +374,7 @@ class ZoneRunner:
             sun=0.0 if hour is None else self._solar.feedforward(hour, sun),
             outdoor=self._outdoor.feedforward(),
             fire=self._fire.feedforward(fire),
+            supply=supply,
         )
         self._track_heating(reading, water_temperature, dt_s)
         step_s = min(dt_s, self._config.zone.max_integration_step_s)

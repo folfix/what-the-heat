@@ -456,3 +456,20 @@ async def test_the_water_temperature_follows_the_mode_switch_within_seconds(hass
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert climate_calls["temperature"][-1].data["temperature"] == 35.0
+
+
+async def test_a_room_counts_its_open_time_by_the_water_arriving_now(hass: HomeAssistant) -> None:
+    set_thermostat(hass, temperature=20.0)
+    set_valve(hass, supply=32.0)
+    await add_settings(hass)
+    room = await add_room(hass)
+    circuit = await add_circuit(hass, [room.entry_id])
+    await tick(hass, room)
+    assert room.runtime_data.data.step.decision.credit == 1.0
+    # The circuit's water drops, as when it starts or the heat pump heats hot water.
+    set_valve(hass, supply=26.0)
+    await tick(hass, circuit)
+    await tick(hass, room)
+    decision = room.runtime_data.data.step.decision
+    assert decision.credit < 1.0
+    assert room.runtime_data.data.water > 31.0

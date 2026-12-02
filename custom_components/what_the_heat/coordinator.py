@@ -255,19 +255,22 @@ class ZoneCoordinator(DataUpdateCoordinator[ZoneData]):
         water = self._global.water_temperature
         circuit = circuit_of_room(self.hass, self.config_entry.entry_id)
         circuit_title = None
+        # The water arriving now, by which the open time is counted, apart from the steady water.
+        supply = None
         if circuit is not None and circuit.data is not None and circuit.data.step.water is not None:
             water = circuit.data.step.water
             circuit_title = circuit.config_entry.title
+            supply = circuit.data.supply
         outdoor = self._read_number(self._global.outdoor_entity)
         pv_w = self._read_power(self._global.pv_entity)
         sun = self._global.sun_share(pv_w, now_s)
         fire, fire_recent = self._global.fire_state(now_s)
         # The sun is learned by solar time, which does not jump when the clocks change.
         solar_date, solar_hour = solar_time(now_s, self.hass.config.longitude)
-        step = self.runner.step(now_s, reading, water, sun, solar_date, solar_hour, outdoor, fire, fire_recent)
+        step = self.runner.step(now_s, reading, water, sun, solar_date, solar_hour, outdoor, fire, fire_recent, supply)
         decision = step.decision
         LOGGER.debug(
-            "%s: mode=%s status=%s room=%s filtered=%s setpoint=%s hvac=%s/%s water=%s sun=%s outdoor=%s fire=%s "
+            "%s: mode=%s status=%s room=%s filtered=%s setpoint=%s hvac=%s/%s water=%s supply=%s credit=%.2f sun=%s outdoor=%s fire=%s "
             "duty=%.1f sun_correction=%.1f outdoor_correction=%.1f fire_correction=%.1f integral=%.1f valve_open=%s "
             "requested=%s commands=%d",
             self._thermostat,
@@ -279,6 +282,8 @@ class ZoneCoordinator(DataUpdateCoordinator[ZoneData]):
             reading.hvac_mode,
             reading.hvac_action,
             water,
+            supply,
+            decision.credit,
             sun,
             outdoor,
             fire,

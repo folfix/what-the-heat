@@ -33,6 +33,8 @@ class ZoneConfig:
     floor_offset: float = 3.0
     min_water_delta: float = 3.0
     phase_offset_s: float = 0.0
+    # An open minute never counts for more than this, whatever the water reads.
+    max_credit: float = 2.0
     pid: PidConfig = field(default_factory=PidConfig)
     cycle: CycleConfig = field(default_factory=CycleConfig)
     valve: ValveConfig = field(default_factory=ValveConfig)
@@ -52,6 +54,7 @@ class ZoneDecision:
     sun: float = 0.0  # change of the duty caused by the sun, in percent, never positive
     outdoor: float = 0.0  # change of the duty caused by the outdoor temperature, in percent
     fire: float = 0.0  # change of the duty caused by a burning fire, in percent, never positive
+    credit: float = 1.0  # share of the planned heat an open minute delivers with the water arriving now
 
 
 class ZoneController:
@@ -82,6 +85,7 @@ class ZoneController:
         self._sun = 0.0
         self._outdoor = 0.0
         self._fire = 0.0
+        self._credit = 1.0
 
     @property
     def target(self) -> float:
@@ -145,12 +149,14 @@ class ZoneController:
         sun: float = 0.0,
         outdoor: float = 0.0,
         fire: float = 0.0,
+        supply: float | None = None,
     ) -> ZoneDecision:
         """Advance the controller and return its decision.
 
         `sun`, `outdoor` and `fire` are learned changes of the controller output, in the same
         percent as the integral: less heat for the sun and for a burning fire, and more or
-        less for the weather.
+        less for the weather. `supply` is the water arriving at the floor now, which may
+        differ from `water_temperature`, the steady water the duty is worked out for.
         """
         config = self._config
         dt_s = 0.0 if self._last_step_s is None else now_s - self._last_step_s
@@ -176,10 +182,21 @@ class ZoneController:
 
         steady = output.proportional + output.integral
         self._duty = output.duty
+        self._credit = self._credit_for(temperature, water_temperature, supply)
         self._sun = output.duty - duty(steady + outdoor + fire)
         self._fire = duty(steady + outdoor + fire) - duty(steady + outdoor)
         self._outdoor = duty(steady + outdoor) - duty(steady)
         return replace(self._drive(now_s, ZoneStatus.NORMAL), learning=output.integrating)
+
+    def _credit_for(self, temperature: float, water: float | None, supply: float | None) -> float:
+        """Return the heat an open minute delivers now, compared with what the duty assumed.
+
+        Delivered heat goes with the water above the floor, as the gain scale assumes.
+        """
+        if water is None or supply is None:
+            return 1.0
+        credit = self.gain_scale(temperature, water) / self.gain_scale(temperature, supply)
+        return min(self._config.max_credit, max(0.0, credit))
 
     def _without_reading(self, now_s: float) -> ZoneDecision:
         config = self._config
@@ -192,7 +209,7 @@ class ZoneController:
         return self._drive(now_s, status)
 
     def _drive(self, now_s: float, status: ZoneStatus) -> ZoneDecision:
-        is_open = self._cycle.step(now_s, self._duty)
+        is_open = self._cycle.step(now_s, self._duty, self._credit if status is ZoneStatus.NORMAL else 1.0)
         setpoint = open_setpoint(self._target, self._valve) if is_open else closed_setpoint(self._target, self._valve)
         return ZoneDecision(
             status,
@@ -204,6 +221,7 @@ class ZoneController:
             sun=self._sun,
             outdoor=self._outdoor,
             fire=self._fire,
+            credit=self._credit,
         )
 
     def _handback(self, status: ZoneStatus) -> ZoneDecision:

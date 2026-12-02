@@ -90,3 +90,34 @@ class CycleSchedulerTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DeliveredHeatTest(unittest.TestCase):
+    def run_credit(self, scheduler: CycleScheduler, duty: float, minutes: int, credit: float, start_s: float = 0.0) -> list[bool]:
+        return [scheduler.step(start_s + index * MINUTE, duty, credit) for index in range(minutes)]
+
+    def test_water_as_assumed_changes_nothing(self) -> None:
+        self.assertEqual(self.run_credit(CycleScheduler(), 50.0, 120, 1.0), run(CycleScheduler(), 50.0, 120))
+
+    def test_cooler_water_keeps_the_valve_open_longer(self) -> None:
+        states = self.run_credit(CycleScheduler(), 30.0, 30, 0.5)
+        # 9 minutes planned at half the heat take 18 minutes.
+        self.assertEqual(states.count(True), 18)
+
+    def test_what_does_not_fit_in_the_cycle_is_carried_over(self) -> None:
+        scheduler = CycleScheduler()
+        first = self.run_credit(scheduler, 60.0, 30, 0.25)
+        self.assertTrue(all(first))
+        # 18 minutes planned, 7.5 delivered: the next cycle opens for its own 18 and up to 5 owed.
+        second = self.run_credit(scheduler, 60.0, 30, 1.0, start_s=30 * MINUTE)
+        self.assertEqual(second.count(True), 23)
+
+    def test_warmer_water_closes_sooner_but_never_before_the_shortest_pulse(self) -> None:
+        states = self.run_credit(CycleScheduler(), 50.0, 30, 2.0)
+        self.assertEqual(states.count(True), 8)
+        states = self.run_credit(CycleScheduler(), 20.0, 30, 2.0)
+        self.assertEqual(states.count(True), 5)
+
+    def test_no_water_at_all_keeps_it_open_to_the_end_of_the_cycle(self) -> None:
+        states = self.run_credit(CycleScheduler(), 30.0, 30, 0.0)
+        self.assertTrue(all(states))

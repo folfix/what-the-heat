@@ -95,3 +95,19 @@ class ZoneControllerTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CreditTest(unittest.TestCase):
+    def test_the_water_arriving_now_sets_the_credit(self) -> None:
+        from custom_components.what_the_heat.core.zone import ZoneController
+
+        controller = ZoneController()
+        decision = controller.step(0.0, 21.0, 32.0, supply=32.0)
+        self.assertEqual(decision.credit, 1.0)
+        # Water 25 against 32 assumed: (25 - 21 - 3) is held at 3, against 32 - 21 - 3 = 8.
+        decision = controller.step(60.0, 21.0, 32.0, supply=25.0)
+        self.assertAlmostEqual(decision.credit, 3.0 / 8.0)
+        decision = controller.step(120.0, 21.0, 32.0, supply=None)
+        self.assertEqual(decision.credit, 1.0)
+        decision = controller.step(180.0, 21.0, 32.0, supply=60.0)
+        self.assertEqual(decision.credit, 2.0)

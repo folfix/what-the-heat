@@ -2,6 +2,11 @@
 
 Each version is also a GitHub release with the same notes, which Home Assistant shows when it offers the update.
 
+## 0.15.0
+
+- **Open time counts by the heat it delivers.** A room on a circuit weighs each open minute by the water arriving now: cooler water after the circuit starts, while hot water is heated or during a defrost keeps its valve open longer, and warmer water closes it sooner, never before 5 minutes. What does not fit in the 30 minute cycle moves to the next one, so the learning no longer has to make up for it.
+- A thermostat that drops out for a moment no longer starts a switched-off circuit. It still keeps a running one on.
+
 ## 0.14.2
 
 - The **What the Heat** page lists the circuits from the lowest floor up, by the floors of their rooms, so basement, ground floor, first floor. Before, they were in alphabetical order.
