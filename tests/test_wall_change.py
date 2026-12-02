@@ -123,6 +123,18 @@ class WallChangeTest(unittest.TestCase):
         self.assertEqual(device.setpoint, 17.0)
         self.assertEqual(device.presets, {"comfort": 23.0, "sleep": 17.0})
 
+    def test_a_change_a_minute_after_the_valve_closed_is_taken(self) -> None:
+        # As on the wall on 2026-12-02: closed at one step, set by hand before the second step after it.
+        room, device = runner(integral=0.0), Device(temperature=24.0)
+        run(room, device, 1)
+        self.assertEqual(device.preset, "sleep")
+        run(room, device, 1, 1)
+        device.press(22.5)
+        step = run(room, device, 1, 2)
+        self.assertEqual(step.commands, ())
+        run(room, device, 3, 3)
+        self.assertEqual(room.target, 22.5)
+
     def test_nothing_is_written_while_someone_is_still_setting(self) -> None:
         room, device = runner(), Device()
         run(room, device, 10)

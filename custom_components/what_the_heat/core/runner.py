@@ -108,6 +108,10 @@ class RunnerConfig:
     # A setpoint set on the thermostat becomes the target once it has not changed for this
     # long, so that the target does not follow every step of someone still pressing.
     settle_s: float = 2 * 60.0
+    # A thermostat that reports the latest command this long after it took it, past any
+    # optimistic value, so a setpoint set by hand right after can be told from a lost command.
+    # It must stay below the one minute step, or a change made just after can be missed.
+    confirm_after_s: float = 30.0
     # A target taken over from the thermostat stays within these.
     min_target: float = 5.0
     max_target: float = 30.0
@@ -439,7 +443,7 @@ class ZoneRunner:
             return False
         if abs(setpoint - commanded) < 0.01:
             # Read straight after a write it may be an optimistic value, so it counts only later.
-            if self._watchdog.settled(now_s) and self._in_own_preset(reading):
+            if self._watchdog.settled(now_s, self._config.confirm_after_s) and self._in_own_preset(reading):
                 self._confirmed = True
             return False
         if not self._confirmed:

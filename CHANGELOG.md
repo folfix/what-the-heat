@@ -2,6 +2,10 @@
 
 Each version is also a GitHub release with the same notes, which Home Assistant shows when it offers the update.
 
+## 0.15.2
+
+- A setpoint set on the thermostat soon after the valve opened or closed is now taken as the room's target. Before, it could be taken for a command the thermostat had not received and overwritten, because the integration waited 2 minutes, two of its steps, before trusting that the thermostat had taken its own command. It now waits 30 seconds.
+
 ## 0.15.1
 
 - The full report also holds the thermostats' presets and preset temperatures, each room's target and requested valve, how much of the planned heat each open minute delivered, whether each circuit wanted to run, and the control switch.
