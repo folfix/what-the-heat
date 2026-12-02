@@ -138,5 +138,74 @@ class CircuitTest(unittest.TestCase):
         self.assertEqual(restored.step(0.0, [LIGHT], 31.0, 31.0).setpoint, 31.0)
 
 
+class CircuitSwitchTest(unittest.TestCase):
+    def run_switch(self, circuit, heating, minutes, switch, start_minute=0, supply=31.5):
+        step = None
+        for minute in range(start_minute, start_minute + minutes):
+            step = circuit.step(minute * MINUTE, [FINE], supply, 32.0, heating=heating, switch_on=switch["on"])
+            if step.switch_command is not None:
+                switch["on"] = step.switch_command
+        return step
+
+    def test_no_room_heating_switches_the_circuit_off_at_once(self) -> None:
+        circuit, switch = CircuitRunner(), {"on": True}
+        self.run_switch(circuit, [False, True], 5, switch)
+        self.assertTrue(switch["on"])
+        step = self.run_switch(circuit, [False, False], 1, switch, 5)
+        self.assertIs(step.switch_command, False)
+        step = self.run_switch(circuit, [False, False], 1, switch, 6)
+        self.assertFalse(switch["on"])
+        self.assertEqual(step.status, CircuitStatus.SWITCHED_OFF)
+
+    def test_a_delay_can_be_set(self) -> None:
+        circuit, switch = CircuitRunner(CircuitConfig(off_after_s=600.0)), {"on": True}
+        self.run_switch(circuit, [False], 9, switch)
+        self.assertTrue(switch["on"])
+        self.run_switch(circuit, [False], 3, switch, 9)
+        self.assertFalse(switch["on"])
+
+    def test_one_room_heating_switches_it_on_at_once(self) -> None:
+        circuit, switch = CircuitRunner(), {"on": False}
+        step = self.run_switch(circuit, [False, True], 1, switch)
+        self.assertTrue(step.switch_command)
+        self.assertTrue(switch["on"])
+
+    def test_a_room_with_an_unknown_state_keeps_it_on(self) -> None:
+        circuit, switch = CircuitRunner(), {"on": True}
+        self.run_switch(circuit, [False, None], 30, switch)
+        self.assertTrue(switch["on"])
+
+    def test_the_rooms_keep_the_water_from_before_while_it_is_off(self) -> None:
+        circuit, switch = CircuitRunner(), {"on": True}
+        self.run_switch(circuit, [True], 5, switch)
+        self.run_switch(circuit, [False], 1, switch, 5)
+        step = self.run_switch(circuit, [False], 60, switch, 6, supply=22.0)
+        self.assertFalse(switch["on"])
+        self.assertGreater(step.water, 30.0)
+        self.assertFalse(step.below)
+        # Back on, the cold water in the pipes does not count either, until the warm water arrives.
+        step = self.run_switch(circuit, [True], 5, switch, 66, supply=24.0)
+        self.assertTrue(switch["on"])
+        self.assertGreater(step.water, 30.0)
+
+    def test_observe_mode_never_switches(self) -> None:
+        circuit, switch = CircuitRunner(mode=Mode.OBSERVE), {"on": True}
+        step = self.run_switch(circuit, [False], 30, switch)
+        self.assertTrue(switch["on"])
+        self.assertFalse(step.wants_on)
+
+    def test_hand_back_mode_switches_it_back_on(self) -> None:
+        circuit, switch = CircuitRunner(mode=Mode.HANDBACK), {"on": False}
+        self.run_switch(circuit, [False], 2, switch)
+        self.assertTrue(switch["on"])
+
+    def test_a_switch_that_does_not_follow_is_reported(self) -> None:
+        circuit = CircuitRunner()
+        step = None
+        for minute in range(0, 35):
+            step = circuit.step(minute * MINUTE, [FINE], 31.5, 32.0, heating=[True], switch_on=False)
+        self.assertIn(NOT_FOLLOWING, step.problems)
+
+
 if __name__ == "__main__":
     unittest.main()

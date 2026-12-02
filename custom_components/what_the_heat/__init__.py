@@ -10,7 +10,15 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from .const import DOMAIN, PLATFORMS, SHARED_PLATFORMS, is_circuit_entry, is_room_entry, is_settings_entry
+from .const import (
+    CIRCUIT_PLATFORMS,
+    DOMAIN,
+    PLATFORMS,
+    SHARED_PLATFORMS,
+    is_circuit_entry,
+    is_room_entry,
+    is_settings_entry,
+)
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -48,7 +56,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await circuit.async_load()
         await circuit.async_config_entry_first_refresh()
         entry.runtime_data = circuit
-        await hass.config_entries.async_forward_entry_setups(entry, SHARED_PLATFORMS)
+        await hass.config_entries.async_forward_entry_setups(entry, CIRCUIT_PLATFORMS)
         await async_add_panel(hass)
         return True
 
@@ -67,7 +75,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload an entry. A room gets its plain target back, and the heat pump its own mode."""
     from .panel import remove_panel_if_unused  # noqa: PLC0415
 
-    platforms = PLATFORMS if is_room_entry(entry) else SHARED_PLATFORMS
+    if is_room_entry(entry):
+        platforms = PLATFORMS
+    else:
+        platforms = SHARED_PLATFORMS if is_settings_entry(entry) else CIRCUIT_PLATFORMS
     unloaded = await hass.config_entries.async_unload_platforms(entry, platforms)
     if unloaded:
         await entry.runtime_data.async_release()

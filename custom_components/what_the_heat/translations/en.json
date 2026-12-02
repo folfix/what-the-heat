@@ -45,7 +45,7 @@
       },
       "room": {
         "title": "Add a room",
-        "description": "A new room starts in active mode and controls the thermostat right away. Its Mode entity switches it to observe mode, which only calculates, or hands the thermostat back.",
+        "description": "A new room starts in active mode and controls the thermostat right away. Its Mode entity switches it to observe mode, which only calculates, or hands the thermostat back. A setpoint set on the thermostat itself becomes the room's target.",
         "data": {
           "name": "Room name",
           "thermostat": "Thermostat",
@@ -65,14 +65,32 @@
           "setpoint_entity": "Mixing valve setpoint",
           "min_setpoint": "Lowest setpoint",
           "max_setpoint": "Highest setpoint",
-          "rooms": "Rooms on this circuit"
+          "rooms": "Rooms on this circuit",
+          "switch_entity": "Circuit switch"
         },
         "data_description": {
           "supply_entity": "The water going into the floors of this circuit. The rooms on it get this water temperature.",
           "setpoint_entity": "The number entity that sets the mixing valve. Without it the circuit only measures.",
           "min_setpoint": "The circuit never asks for cooler water.",
           "max_setpoint": "The circuit never asks for warmer water. The highest water temperature in the shared settings applies as well.",
-          "rooms": "A room chosen here leaves any other circuit. Rooms on no circuit use the water temperature set on the What the Heat page."
+          "rooms": "A room chosen here leaves any other circuit. Rooms on no circuit use the water temperature set on the What the Heat page.",
+          "switch_entity": "Switches the circuit, with its pump, off while no room on it heats, and on as soon as one does. Without it the circuit always runs."
+        }
+      },
+      "presets": {
+        "title": "Thermostat presets",
+        "description": "The thermostat has presets. Two of them can open and close the valve, which lets a setpoint set on the wall become the room's target.",
+        "data": {
+          "open_preset_entity": "Temperature of the open preset",
+          "closed_preset_entity": "Temperature of the closed preset",
+          "open_preset": "Preset that opens the valve",
+          "closed_preset": "Preset that closes the valve"
+        },
+        "data_description": {
+          "open_preset_entity": "With both temperature entities set, the valve is opened and closed by switching presets, and their temperatures are kept at the target plus and minus 3 °C. A setpoint set on the thermostat takes it out of the preset, and becomes the room's target. Leave both empty to use the setpoint instead.",
+          "closed_preset_entity": "Found by itself for a Meross thermostat: its sleep preset.",
+          "open_preset": "The thermostat's name for it, such as comfort.",
+          "closed_preset": "The thermostat's name for it, such as sleep."
         }
       }
     }
@@ -82,10 +100,18 @@
       "init": {
         "title": "Room settings",
         "data": {
-          "phase_offset": "Delay of the first cycle"
+          "phase_offset": "Delay of the first cycle",
+          "open_preset_entity": "Temperature of the open preset",
+          "closed_preset_entity": "Temperature of the closed preset",
+          "open_preset": "Preset that opens the valve",
+          "closed_preset": "Preset that closes the valve"
         },
         "data_description": {
-          "phase_offset": "Set different values for different rooms, so that they do not all open together."
+          "phase_offset": "Set different values for different rooms, so that they do not all open together.",
+          "open_preset_entity": "With both temperature entities set, the valve is opened and closed by switching presets, and their temperatures are kept at the target plus and minus 3 °C. A setpoint set on the thermostat takes it out of the preset, and becomes the room's target. Leave both empty to use the setpoint instead.",
+          "closed_preset_entity": "Found by itself for a Meross thermostat: its sleep preset.",
+          "open_preset": "The thermostat's name for it, such as comfort.",
+          "closed_preset": "The thermostat's name for it, such as sleep."
         }
       },
       "settings": {
@@ -121,14 +147,16 @@
           "setpoint_entity": "Mixing valve setpoint",
           "min_setpoint": "Lowest setpoint",
           "max_setpoint": "Highest setpoint",
-          "rooms": "Rooms on this circuit"
+          "rooms": "Rooms on this circuit",
+          "switch_entity": "Circuit switch"
         },
         "data_description": {
           "supply_entity": "The water going into the floors of this circuit. The rooms on it get this water temperature.",
           "setpoint_entity": "The number entity that sets the mixing valve. Without it the circuit only measures.",
           "min_setpoint": "The circuit never asks for cooler water.",
           "max_setpoint": "The circuit never asks for warmer water. The highest water temperature in the shared settings applies as well.",
-          "rooms": "A room chosen here leaves any other circuit. Rooms on no circuit use the water temperature set on the What the Heat page."
+          "rooms": "A room chosen here leaves any other circuit. Rooms on no circuit use the water temperature set on the What the Heat page.",
+          "switch_entity": "Switches the circuit, with its pump, off while no room on it heats, and on as soon as one does. Without it the circuit always runs."
         }
       }
     },
@@ -289,7 +317,8 @@
         "state": {
           "normal": "Normal",
           "below_setpoint": "Below setpoint",
-          "no_readings": "No readings"
+          "no_readings": "No readings",
+          "switched_off": "Switched off"
         }
       },
       "circuit_writes": {
@@ -304,11 +333,17 @@
           "normal": "Normal",
           "fire": "Fire covers the need",
           "at_limit": "At the highest water temperature",
+          "idle": "All circuits switched off",
           "handed_back": "Handed back"
         }
       },
       "heat_source_writes": {
         "name": "Heat pump writes"
+      }
+    },
+    "switch": {
+      "control": {
+        "name": "Control"
       }
     }
   }

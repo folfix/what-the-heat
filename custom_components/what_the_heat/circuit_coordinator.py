@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 import voluptuous as vol
 from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.const import ATTR_ENTITY_ID, SERVICE_TURN_OFF, SERVICE_TURN_ON, STATE_ON
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
@@ -24,6 +24,7 @@ from .const import (
     CONF_ROOMS,
     CONF_SETPOINT_ENTITY,
     CONF_SUPPLY_ENTITY,
+    CONF_SWITCH_ENTITY,
     DEFAULT_MIN_SETPOINT,
     DOMAIN,
     MAX_WATER_TEMPERATURE,
@@ -91,6 +92,7 @@ class CircuitCoordinator(DataUpdateCoordinator[CircuitData]):
         config = merged_config(entry)
         self._supply_entity: str = config[CONF_SUPPLY_ENTITY]
         self._setpoint_entity: str | None = config.get(CONF_SETPOINT_ENTITY) or None
+        self._switch_entity: str | None = config.get(CONF_SWITCH_ENTITY) or None
         self._rooms = tuple(config.get(CONF_ROOMS) or [])
         self._settings = settings
         highest = min(float(config.get(CONF_MAX_SETPOINT) or MAX_WATER_TEMPERATURE), MAX_WATER_TEMPERATURE)
@@ -130,6 +132,28 @@ class CircuitCoordinator(DataUpdateCoordinator[CircuitData]):
             demands.append(RoomDemand(entry.title, decision.duty, entry.runtime_data.runner.target - decision.temperature))
         return demands
 
+    def _heating(self) -> list[bool | None]:
+        """Return whether each room heats, or is about to. A room not running counts as unknown.
+
+        A room whose valve the controller has just asked to open counts too, so that the
+        circuit does not stop while one room closes and another one's thermostat has yet to
+        follow its command.
+        """
+        heating: list[bool | None] = []
+        for entry_id in self._rooms:
+            entry = self.hass.config_entries.async_get_entry(entry_id)
+            data = entry.runtime_data.data if entry is not None and entry.state is ConfigEntryState.LOADED else None
+            if data is None or data.reading.is_heating is None:
+                heating.append(None)
+                continue
+            opening = data.step.mode is Mode.ACTIVE and data.step.decision.valve_open
+            heating.append(data.reading.is_heating or opening)
+        return heating
+
+    def _switch_on(self) -> bool | None:
+        state = available_state(self.hass, self._switch_entity)
+        return None if state is None else state.state == STATE_ON
+
     def _room_devices(self) -> tuple[str, ...]:
         registry = dr.async_get(self.hass)
         return tuple(
@@ -139,6 +163,7 @@ class CircuitCoordinator(DataUpdateCoordinator[CircuitData]):
     async def _async_update_data(self) -> CircuitData:
         now_s = dt_util.utcnow().timestamp()
         supply = read_number(self.hass, self._supply_entity)
+        self.runner.set_suspended(not self._settings.enabled)
         setpoint_state = available_state(self.hass, self._setpoint_entity)
         actual = read_number(self.hass, self._setpoint_entity)
         attributes = setpoint_state.attributes if setpoint_state is not None else {}
@@ -150,9 +175,12 @@ class CircuitCoordinator(DataUpdateCoordinator[CircuitData]):
             device_min=_float(attributes.get("min")),
             # The highest water temperature of the shared settings applies at once when it changes.
             device_max=min(self._settings.max_water, _float(attributes.get("max")) or MAX_WATER_TEMPERATURE),
+            heating=self._heating(),
+            switch_on=self._switch_on(),
         )
         LOGGER.debug(
-            "%s: mode=%s status=%s supply=%s water=%s actual=%s setpoint=%s highest=%s (%s) below=%s command=%s",
+            "%s: mode=%s status=%s supply=%s water=%s actual=%s setpoint=%s highest=%s (%s) below=%s command=%s "
+            "wants_on=%s switch=%s",
             self._supply_entity,
             step.mode.value,
             step.status.value,
@@ -164,9 +192,13 @@ class CircuitCoordinator(DataUpdateCoordinator[CircuitData]):
             step.neediest,
             step.below,
             step.command,
+            step.wants_on,
+            step.switch_command,
         )
         if step.command is not None and self._setpoint_entity is not None:
             await self._async_write(step.command)
+        if step.switch_command is not None:
+            await self._async_switch(step.switch_command)
         self._update_notification(NOT_FOLLOWING in step.problems)
         if now_s - self._last_save_s >= SAVE_INTERVAL_S:
             self._last_save_s = now_s
@@ -184,6 +216,18 @@ class CircuitCoordinator(DataUpdateCoordinator[CircuitData]):
             # The next steps see that the valve did not change, and send it again.
             LOGGER.warning("Command to %s failed: %s", entity_id, err)
 
+    async def _async_switch(self, on: bool) -> None:
+        entity_id = self._switch_entity
+        assert entity_id is not None
+        service = SERVICE_TURN_ON if on else SERVICE_TURN_OFF
+        LOGGER.info("%s: %s", entity_id, service)
+        try:
+            await self.hass.services.async_call(
+                entity_id.split(".", 1)[0], service, {ATTR_ENTITY_ID: entity_id}, blocking=True
+            )
+        except (HomeAssistantError, ValueError, vol.Invalid) as err:
+            LOGGER.warning("Command to %s failed: %s", entity_id, err)
+
     def _update_notification(self, not_following: bool) -> None:
         if not_following == self._notified:
             return
@@ -195,7 +239,7 @@ class CircuitCoordinator(DataUpdateCoordinator[CircuitData]):
         LOGGER.warning("%s does not take the setpoint", self._setpoint_entity)
         persistent_notification.async_create(
             self.hass,
-            "The mixing valve is not taking the setpoint.",
+            "The mixing valve is not taking the setpoint, or the circuit is not switching.",
             title=f"What the Heat: {self.config_entry.title}",
             notification_id=notification_id,
         )
@@ -208,8 +252,10 @@ class CircuitCoordinator(DataUpdateCoordinator[CircuitData]):
         await self._store.async_save(self.snapshot())
 
     async def async_release(self) -> None:
-        """Stop controlling the mixing valve, which keeps its setpoint."""
+        """Stop controlling the mixing valve, which keeps its setpoint, and leave the circuit switched on."""
         await self._store.async_save(self.snapshot())
+        if self._switch_on() is False and self.runner.mode is not Mode.OBSERVE and not self.runner.suspended:
+            await self._async_switch(True)
         persistent_notification.async_dismiss(self.hass, f"{DOMAIN}_{self.config_entry.entry_id}")
 
 

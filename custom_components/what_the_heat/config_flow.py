@@ -26,6 +26,8 @@ from homeassistant.helpers.selector import (
 
 from .const import (
     CONF_BUFFER_ENTITY,
+    CONF_CLOSED_PRESET,
+    CONF_CLOSED_PRESET_ENTITY,
     CONF_FIREPLACE_ENTITY,
     CONF_FIREPLACE_PUMP_ENTITY,
     CONF_HEAT_PUMP_ENTITY,
@@ -34,6 +36,8 @@ from .const import (
     CONF_MAX_SETPOINT,
     CONF_MAX_WATER,
     CONF_MIN_SETPOINT,
+    CONF_OPEN_PRESET,
+    CONF_OPEN_PRESET_ENTITY,
     CONF_OUTDOOR_ENTITY,
     CONF_PHASE_OFFSET,
     CONF_PV_ENTITY,
@@ -41,9 +45,12 @@ from .const import (
     CONF_ROOMS,
     CONF_SETPOINT_ENTITY,
     CONF_SUPPLY_ENTITY,
+    CONF_SWITCH_ENTITY,
     CONF_TARGET,
     CONF_THERMOSTAT,
+    DEFAULT_CLOSED_PRESET,
     DEFAULT_MIN_SETPOINT,
+    DEFAULT_OPEN_PRESET,
     DEFAULT_PHASE_OFFSET,
     DEFAULT_TARGET,
     DOMAIN,
@@ -52,6 +59,7 @@ from .const import (
     MAX_WATER_TEMPERATURE,
     MIN_TARGET,
     MIN_WATER_TEMPERATURE,
+    ROOM_ENTITY_KEYS,
     SETTINGS_ID,
     SETTINGS_TITLE,
     TARGET_STEP,
@@ -118,7 +126,35 @@ USER_SCHEMA = vol.Schema(
         **ROOM_FIELDS,
     }
 )
-ROOM_OPTIONS_SCHEMA = vol.Schema(ROOM_FIELDS)
+_PRESET_TEMPERATURE = EntitySelector(EntitySelectorConfig(domain=["number", "input_number"]))
+PRESET_FIELDS = {
+    vol.Optional(CONF_OPEN_PRESET_ENTITY): _PRESET_TEMPERATURE,
+    vol.Optional(CONF_CLOSED_PRESET_ENTITY): _PRESET_TEMPERATURE,
+    vol.Required(CONF_OPEN_PRESET, default=DEFAULT_OPEN_PRESET): TextSelector(),
+    vol.Required(CONF_CLOSED_PRESET, default=DEFAULT_CLOSED_PRESET): TextSelector(),
+}
+PRESETS_SCHEMA = vol.Schema(PRESET_FIELDS)
+ROOM_OPTIONS_SCHEMA = vol.Schema({**ROOM_FIELDS, **PRESET_FIELDS})
+# The entities a Meross LAN thermostat has for the temperatures of its comfort and sleep presets.
+_PRESET_KEYS = {"temperature_comfort": CONF_OPEN_PRESET_ENTITY, "temperature_sleep": CONF_CLOSED_PRESET_ENTITY}
+
+
+def _found_presets(hass: HomeAssistant, thermostat: str) -> dict[str, str]:
+    """Return the preset temperature entities found on the thermostat's device, as suggestions."""
+    registry = er.async_get(hass)
+    entry = registry.async_get(thermostat)
+    if entry is None or entry.device_id is None:
+        return {}
+    return {
+        _PRESET_KEYS[item.translation_key]: item.entity_id
+        for item in er.async_entries_for_device(registry, entry.device_id)
+        if item.domain == "number" and item.translation_key in _PRESET_KEYS
+    }
+
+
+def _has_presets(hass: HomeAssistant, thermostat: str) -> bool:
+    state = hass.states.get(thermostat)
+    return state is not None and bool(state.attributes.get("preset_modes"))
 
 
 def _circuit_fields(hass: HomeAssistant) -> dict[Any, Any]:
@@ -131,6 +167,7 @@ def _circuit_fields(hass: HomeAssistant) -> dict[Any, Any]:
     return {
         vol.Required(CONF_SUPPLY_ENTITY): _TEMPERATURE_SENSOR,
         vol.Optional(CONF_SETPOINT_ENTITY): EntitySelector(EntitySelectorConfig(domain=["number", "input_number"])),
+        vol.Optional(CONF_SWITCH_ENTITY): EntitySelector(EntitySelectorConfig(domain=["switch", "input_boolean"])),
         vol.Required(CONF_MIN_SETPOINT, default=DEFAULT_MIN_SETPOINT): _water(),
         vol.Required(CONF_MAX_SETPOINT, default=MAX_WATER_TEMPERATURE): _water(),
         vol.Optional(CONF_ROOMS, default=[]): SelectSelector(SelectSelectorConfig(options=rooms, multiple=True)),
@@ -162,6 +199,9 @@ class WhatTheHeatConfigFlow(ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
 
+    def __init__(self) -> None:
+        self._room: dict[str, Any] = {}
+
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Ask for the shared settings while there are none, and otherwise what to add."""
         if not any(is_settings_entry(entry) for entry in self._async_current_entries()):
@@ -182,7 +222,19 @@ class WhatTheHeatConfigFlow(ConfigFlow, domain=DOMAIN):
             )
         await self.async_set_unique_id(user_input[CONF_THERMOSTAT])
         self._abort_if_unique_id_configured()
+        self._room = user_input
+        if _has_presets(self.hass, user_input[CONF_THERMOSTAT]):
+            return await self.async_step_presets()
         return self.async_create_entry(title=user_input[CONF_NAME], data=user_input)
+
+    async def async_step_presets(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Ask which presets of the thermostat open and close the valve, if any."""
+        if user_input is None:
+            found = _found_presets(self.hass, self._room[CONF_THERMOSTAT])
+            return self.async_show_form(
+                step_id="presets", data_schema=self.add_suggested_values_to_schema(PRESETS_SCHEMA, found)
+            )
+        return self.async_create_entry(title=self._room[CONF_NAME], data={**self._room, **user_input})
 
     async def async_step_circuit(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Ask for the circuit's mixing valve and its rooms."""
@@ -223,12 +275,17 @@ class RoomOptionsFlow(OptionsFlow):
     """Changes the settings of a room. The target has its own entity, and the circuit chooses its rooms."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Ask for the settings."""
+        """Ask for the settings. Preset entities left empty are removed."""
         if user_input is not None:
-            return self.async_create_entry(data=user_input)
+            # Set to None, since a value from the first setup would otherwise remain.
+            return self.async_create_entry(data={**dict.fromkeys(ROOM_ENTITY_KEYS), **user_input})
+        config = merged_config(self.config_entry)
+        if not any(config.get(key) for key in ROOM_ENTITY_KEYS):
+            config = {**_found_presets(self.hass, config[CONF_THERMOSTAT]), **config}
+            config = {key: value for key, value in config.items() if value is not None}
         return self.async_show_form(
             step_id="init",
-            data_schema=self.add_suggested_values_to_schema(ROOM_OPTIONS_SCHEMA, merged_config(self.config_entry)),
+            data_schema=self.add_suggested_values_to_schema(ROOM_OPTIONS_SCHEMA, config),
         )
 
 

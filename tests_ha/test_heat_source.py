@@ -38,10 +38,10 @@ CIRCUIT_SETPOINT = "sensor.basement_requested_setpoint"
 CIRCUIT_WATER = "sensor.basement_water_temperature"
 CIRCUIT_MODE = "select.basement_mode"
 ROOM_WATER = "sensor.pilot_water_temperature"
-TARGET = "sensor.heat_source_heat_pump_water_temperature"
-STATUS = "sensor.heat_source_status"
-SOURCE_MODE = "select.heat_source_mode"
-FIRE = "binary_sensor.heat_source_fire"
+TARGET = "sensor.what_the_heat_heat_pump_water_temperature"
+STATUS = "sensor.what_the_heat_status"
+SOURCE_MODE = "select.what_the_heat_mode"
+FIRE = "binary_sensor.what_the_heat_fire"
 FIRE_CORRECTION = "sensor.pilot_fire_correction"
 MODES = ["off", "auto", "cool", "heat"]
 
@@ -281,3 +281,158 @@ async def test_the_report_holds_the_circuits_and_the_heat_source(hass: HomeAssis
     assert columns[HEAT_PUMP] == ["time", "state", "temperature", "current_temperature"]
     assert SUPPLY in columns and VALVE in columns and BUFFER in columns
     assert columns[CIRCUIT_SETPOINT] == ["time", "state", "valve_setpoint", "highest_duty", "neediest_room"]
+
+
+SWITCH = "switch.basement_circuit"
+PRESET_THERMOSTAT = "climate.preset_thermostat"
+COMFORT = "number.preset_thermostat_comfort"
+SLEEP = "number.preset_thermostat_sleep"
+
+
+@pytest.fixture
+async def switch_calls(hass: HomeAssistant):
+    assert await async_setup_component(hass, "switch", {})
+    return {"on": async_mock_service(hass, "switch", "turn_on"), "off": async_mock_service(hass, "switch", "turn_off")}
+
+
+async def test_the_circuit_is_switched_off_while_no_room_heats(hass: HomeAssistant, switch_calls) -> None:
+    set_thermostat(hass, temperature=22.0, setpoint=18.0, action="idle")
+    set_valve(hass)
+    hass.states.async_set(SWITCH, "on")
+    await add_settings(hass)
+    room = await add_room(hass, **{"target": 21.0})
+    circuit = await add_circuit(hass, [room.entry_id], **{"switch_entity": SWITCH})
+    await tick(hass, room)
+    await tick(hass, circuit)
+    assert switch_calls["off"][-1].data == {"entity_id": SWITCH}
+    hass.states.async_set(SWITCH, "off")
+    await tick(hass, circuit)
+    assert hass.states.get("sensor.basement_status").state == "switched_off"
+    set_thermostat(hass, temperature=19.0, setpoint=24.0, action="heating")
+    await tick(hass, room)
+    await tick(hass, circuit)
+    assert switch_calls["on"][-1].data == {"entity_id": SWITCH}
+
+
+async def test_unloading_a_circuit_leaves_it_switched_on(hass: HomeAssistant, switch_calls) -> None:
+    set_valve(hass)
+    hass.states.async_set(SWITCH, "off")
+    await add_settings(hass)
+    circuit = await add_circuit(hass, [], **{"switch_entity": SWITCH})
+    count = len(switch_calls["on"])
+    assert await hass.config_entries.async_unload(circuit.entry_id)
+    await hass.async_block_till_done()
+    assert len(switch_calls["on"]) == count + 1
+
+
+async def test_the_heat_pump_waits_while_every_circuit_is_off(hass: HomeAssistant, climate_calls, freezer) -> None:
+    from datetime import timedelta  # noqa: PLC0415
+
+    set_valve(hass)
+    set_heat_pump(hass, "heat", 35)
+    hass.states.async_set(SWITCH, "off")
+    settings = await add_settings(hass, **{CONF_HEAT_PUMP_ENTITY: HEAT_PUMP})
+    circuit = await add_circuit(hass, [], **{"switch_entity": SWITCH})
+    for _ in range(4):
+        freezer.tick(timedelta(minutes=5))
+        await tick(hass, circuit)
+        await tick(hass, settings)
+    assert hass.states.get(STATUS).state == "idle"
+    assert climate_calls["temperature"][-1].data["temperature"] == 25.0
+    assert climate_calls["mode"] == []
+
+
+def set_preset_thermostat(hass: HomeAssistant, preset: str = "custom", setpoint: float = 21.0) -> None:
+    hass.states.async_set(
+        PRESET_THERMOSTAT,
+        "heat",
+        {
+            "current_temperature": 20.0,
+            "temperature": setpoint,
+            "hvac_action": "heating",
+            "hvac_modes": ["off", "heat"],
+            "preset_modes": ["custom", "comfort", "sleep", "away", "auto"],
+            "preset_mode": preset,
+            "min_temp": 5.0,
+            "max_temp": 35.0,
+            "target_temp_step": 0.5,
+        },
+    )
+    hass.states.async_set(COMFORT, "26.0", {"min": 5, "max": 35, "step": 0.5})
+    hass.states.async_set(SLEEP, "18.0", {"min": 5, "max": 35, "step": 0.5})
+
+
+async def test_a_thermostat_with_presets_is_asked_which_ones_open_and_close(hass: HomeAssistant) -> None:
+    set_preset_thermostat(hass)
+    await add_settings(hass)
+    result = await start_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"name": "Presets", "thermostat": PRESET_THERMOSTAT, "target": 21.0, "phase_offset": 0}
+    )
+    assert result["step_id"] == "presets"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {"open_preset_entity": COMFORT, "closed_preset_entity": SLEEP, "open_preset": "comfort", "closed_preset": "sleep"},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].data["open_preset_entity"] == COMFORT
+
+
+async def test_presets_open_the_valve_and_keep_the_band(hass: HomeAssistant, set_value_calls) -> None:
+    set_preset_thermostat(hass)
+    assert await async_setup_component(hass, "climate", {})
+    preset_calls = async_mock_service(hass, "climate", "set_preset_mode")
+    await add_settings(hass)
+    await add_room(
+        hass,
+        "Presets",
+        PRESET_THERMOSTAT,
+        **{"open_preset_entity": COMFORT, "closed_preset_entity": SLEEP, "open_preset": "comfort", "closed_preset": "sleep"},
+    )
+    written = {call.data["entity_id"]: call.data["value"] for call in set_value_calls}
+    assert written == {COMFORT: 24.0, SLEEP: 18.0} or written == {COMFORT: 24.0}
+    assert preset_calls[-1].data == {"entity_id": PRESET_THERMOSTAT, "preset_mode": "comfort"}
+
+
+CONTROL = "switch.what_the_heat_control"
+
+
+async def test_the_control_switch_hands_everything_back_once_and_then_leaves_it_alone(
+    hass: HomeAssistant, climate_calls
+) -> None:
+    # The circuit switch is a helper here, so that the switch services stay real for the control switch.
+    assert await async_setup_component(hass, "input_boolean", {})
+    switch_calls = {
+        "on": async_mock_service(hass, "input_boolean", "turn_on"),
+        "off": async_mock_service(hass, "input_boolean", "turn_off"),
+    }
+    circuit_switch = "input_boolean.basement_circuit"
+    set_thermostat(hass, temperature=19.0, setpoint=24.0, action="heating")
+    set_valve(hass)
+    set_heat_pump(hass, "heat", 35)
+    hass.states.async_set(circuit_switch, "off")
+    settings = await add_settings(hass, **{CONF_HEAT_PUMP_ENTITY: HEAT_PUMP})
+    room = await add_room(hass)
+    circuit = await add_circuit(hass, [room.entry_id], **{"switch_entity": circuit_switch})
+    assert hass.states.get(CONTROL).state == "on"
+    await hass.services.async_call("switch", "turn_off", {"entity_id": CONTROL}, blocking=True)
+    await hass.async_block_till_done()
+    assert hass.states.get(CONTROL).state == "off"
+    assert climate_calls["temperature"][-1].data == {"entity_id": THERMOSTAT, "temperature": 21.0}
+    assert climate_calls["mode"][-1].data == {"entity_id": HEAT_PUMP, "hvac_mode": "auto"}
+    assert switch_calls["on"][-1].data == {"entity_id": circuit_switch}
+    # Changed by hand afterwards, and left as it is.
+    counts = (len(climate_calls["temperature"]), len(climate_calls["mode"]), len(switch_calls["on"]), len(switch_calls["off"]))
+    set_thermostat(hass, temperature=19.0, setpoint=26.0, action="heating")
+    set_heat_pump(hass, "heat", 40)
+    hass.states.async_set(circuit_switch, "off")
+    for entry in (room, circuit, settings):
+        await tick(hass, entry)
+    assert counts == (len(climate_calls["temperature"]), len(climate_calls["mode"]), len(switch_calls["on"]), len(switch_calls["off"]))
+    # On again: control resumes.
+    await hass.services.async_call("switch", "turn_on", {"entity_id": CONTROL}, blocking=True)
+    await hass.async_block_till_done()
+    await tick(hass, circuit)
+    await tick(hass, settings)
+    assert len(climate_calls["temperature"]) > counts[0]
+    assert switch_calls["on"][-1].data == {"entity_id": circuit_switch}

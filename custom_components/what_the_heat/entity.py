@@ -7,7 +7,7 @@ from typing import Any
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity, DataUpdateCoordinator
 
-from .const import DOMAIN
+from .const import DOMAIN, SHARED_DEVICE_NAME
 from .coordinator import ZoneCoordinator
 
 
@@ -47,9 +47,9 @@ class CircuitEntity(_Entity):
 
 
 class HouseEntity(_Entity):
-    """An entity attached to the heat source's device, which belongs to the shared settings."""
+    """An entity of the shared settings' device: the control switch, the heat source and the fire."""
 
     _model = "Heat source controller"
 
     def __init__(self, coordinator: DataUpdateCoordinator[Any], key: str) -> None:
-        super().__init__(coordinator, key, "Heat source")
+        super().__init__(coordinator, key, SHARED_DEVICE_NAME)

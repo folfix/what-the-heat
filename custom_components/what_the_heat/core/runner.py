@@ -13,7 +13,7 @@ from .fire import FireCorrection, FireLearningConfig
 from .outdoor import OutdoorConfig, OutdoorCorrection
 from .smoothing import ExponentialFilter
 from .sun import SolarConfig, SolarProfile
-from .valve import ValveWatchdog, WatchdogConfig, WatchdogResult
+from .valve import ValveWatchdog, WatchdogConfig, WatchdogResult, closed_setpoint, open_setpoint
 from .zone import ZoneConfig, ZoneController, ZoneDecision, ZoneStatus
 
 
@@ -38,14 +38,32 @@ class CommandKind(Enum):
 
     SET_TEMPERATURE = "set_temperature"
     SET_HEAT_MODE = "set_heat_mode"
+    SET_PRESET = "set_preset"
+    SET_PRESET_TEMPERATURE = "set_preset_temperature"
 
 
 @dataclass(frozen=True)
 class Command:
-    """One action for the Home Assistant layer to carry out."""
+    """One action for the Home Assistant layer to carry out.
+
+    `preset` names the preset to switch to, or whose temperature to set.
+    """
 
     kind: CommandKind
     temperature: float | None = None
+    preset: str | None = None
+
+
+@dataclass(frozen=True)
+class PresetConfig:
+    """The thermostat's presets that open and close the valve, instead of setpoints.
+
+    Their temperatures are kept at the open and closed setpoints. A step on the wall takes
+    the thermostat out of the preset, which marks a change made by hand.
+    """
+
+    open: str = "comfort"
+    closed: str = "sleep"
 
 
 @dataclass(frozen=True)
@@ -60,6 +78,10 @@ class ThermostatReading:
     min_temp: float | None = None
     max_temp: float | None = None
     setpoint_step: float | None = None
+    preset_mode: str | None = None
+    # The temperatures of the presets that open and close the valve, when presets are used.
+    open_preset_temperature: float | None = None
+    closed_preset_temperature: float | None = None
 
     @property
     def is_heating(self) -> bool | None:
@@ -76,11 +98,16 @@ class RunnerConfig:
     sun: SolarConfig = field(default_factory=SolarConfig)
     outdoor: OutdoorConfig = field(default_factory=OutdoorConfig)
     fire: FireLearningConfig = field(default_factory=FireLearningConfig)
+    # Presets that open and close the valve. Without them the setpoint does.
+    presets: PresetConfig | None = None
     heat_mode_retry_s: float = 5 * 60.0
     heat_mode_attempts: int = 3
     heating_share_time_constant_s: float = 24 * 3600.0
     min_learning_s: float = 6 * 3600.0
     seed_max_error: float = 0.5
+    # A setpoint set on the thermostat becomes the target once it has not changed for this
+    # long, so that the target does not follow every step of someone still pressing.
+    settle_s: float = 2 * 60.0
     # A target taken over from the thermostat stays within these.
     min_target: float = 5.0
     max_target: float = 30.0
@@ -141,12 +168,11 @@ class ZoneRunner:
     With an outdoor temperature, it also learns how much more heat it needs when it is
     colder outside than usual.
 
-    A setpoint changed on the thermostat itself, on the wall or in its own app, moves the
-    target by the same amount. The wall shows the open or closed setpoint, a few degrees
-    above or below the target, so one step up there means half a degree warmer, whatever the
-    display showed. A setpoint counts as changed by hand when it is none of those the
-    controller sent or handed back, after the thermostat had taken the latest command. In
-    observe mode the thermostat regulates on its own, so the target takes its new setpoint.
+    A setpoint set on the thermostat itself, on the wall or in its own app, becomes the
+    target once it has stayed unchanged for a short while. With presets, leaving them marks
+    such a change. Without presets, a setpoint counts as set by hand when it is none of
+    those the controller sent or handed back, after the thermostat had taken the latest
+    command. While the change settles, nothing is written to the thermostat.
 
     While the fireplace burns, it learns how much less heat it
     needs then, and the learning of the sun and the weather pauses, since the fire would
@@ -170,6 +196,7 @@ class ZoneRunner:
     ) -> None:
         self._config = config or RunnerConfig()
         self._mode = mode
+        self._suspended = False
         self._controller = ZoneController(self._config.zone, integral, carry_s, start_s)
         self._watchdog = ValveWatchdog(self._config.watchdog)
         self._heating_share = ExponentialFilter(self._config.heating_share_time_constant_s)
@@ -188,6 +215,8 @@ class ZoneRunner:
         self._previous_commanded: float | None = None
         self._confirmed = False
         self._seen_setpoint: float | None = None
+        self._candidate: tuple[float, float] | None = None  # a setpoint set by hand, and since when
+        self._preset_sent: dict[str, tuple[float, float]] = {}  # temperature sent to each preset, and when
         self._next_heat_mode_s = 0.0
         self._heat_mode_tries = 0
 
@@ -215,6 +244,33 @@ class ZoneRunner:
         """Return the setpoint most recently commanded."""
         return self._watchdog.commanded
 
+    @property
+    def _acting(self) -> Mode:
+        """Return the mode in force. While the whole integration is switched off, nothing is
+        written and nothing is watched, as in observe mode, so the owner may change anything.
+        """
+        return Mode.OBSERVE if self._suspended else self._mode
+
+    @property
+    def suspended(self) -> bool:
+        """Return whether the whole integration is switched off."""
+        return self._suspended
+
+    def set_suspended(self, suspended: bool) -> None:
+        """Stop writing to the thermostat while the whole integration is off, keeping the room's own mode and what it learned.
+
+        Meanwhile the room only calculates, as in observe mode, and its target follows the thermostat."""
+        if suspended == self._suspended:
+            return
+        self._suspended = suspended
+        self._watchdog = ValveWatchdog(self._config.watchdog)
+        self._previous_commanded = None
+        self._confirmed = False
+        self._candidate = None
+        self._preset_sent = {}
+        self._heat_mode_tries = 0
+        self._next_heat_mode_s = 0.0
+
     def set_mode(self, mode: Mode) -> None:
         """Change who is in charge of the thermostat."""
         if mode is self._mode:
@@ -227,6 +283,8 @@ class ZoneRunner:
         self._watchdog = ValveWatchdog(self._config.watchdog)
         self._previous_commanded = None
         self._confirmed = False
+        self._candidate = None
+        self._preset_sent = {}
         self._heat_mode_tries = 0
         self._next_heat_mode_s = 0.0
 
@@ -245,7 +303,7 @@ class ZoneRunner:
         config = self._config
         share = self._heating_share.value
         recent = share * 100.0 if share is not None and self._observed_s >= config.min_learning_s else None
-        if self._mode is Mode.ACTIVE:
+        if self._acting is Mode.ACTIVE:
             integral, source, seconds = self._controller.integral, "controller", self._learned_s
         else:
             integral, source, seconds = self._observed_integral(), "thermostat", self._observed_s
@@ -304,7 +362,7 @@ class ZoneRunner:
         self._last_step_s = now_s
         writes_before = self._writes
         target_before = self.target
-        changed = self._follow_thermostat(now_s, reading)
+        changed, settling = self._follow_thermostat(now_s, reading)
         self._outdoor.update(outdoor, dt_s)
         self._controller.set_device_limits(reading.min_temp, reading.max_temp, reading.setpoint_step)
         decision = self._controller.step(
@@ -317,15 +375,15 @@ class ZoneRunner:
         )
         self._track_heating(reading, water_temperature, dt_s)
         step_s = min(dt_s, self._config.zone.max_integration_step_s)
-        if self._mode is Mode.ACTIVE and decision.learning:
+        if self._acting is Mode.ACTIVE and decision.learning:
             self._learned_s += step_s
             # Only time when the integral could move teaches the weight, as it does the integral.
             if not fire_recent:
                 self._outdoor.learn(self.target - decision.temperature, step_s, sun)
-        if self._mode is Mode.ACTIVE and reading.temperature is not None and decision.temperature is not None:
+        if self._acting is Mode.ACTIVE and reading.temperature is not None and decision.temperature is not None:
             # Also while the valve is closed: a room the fire overheats then should close earlier next time.
             self._fire.learn(self.target - decision.temperature, step_s, fire)
-        if self._mode is Mode.ACTIVE and date is not None and hour is not None:
+        if self._acting is Mode.ACTIVE and date is not None and hour is not None:
             deviation = None if reading.temperature is None or decision.temperature is None else decision.temperature - self.target
             self._solar.add(date, hour, step_s, sun, None if fire_recent else deviation)
 
@@ -333,10 +391,10 @@ class ZoneRunner:
         if decision.status in (ZoneStatus.DEGRADED, ZoneStatus.HANDBACK):
             problems.add(Problem.READINGS_MISSING)
         commands: list[Command] = []
-        if self._mode is not Mode.OBSERVE and reading.hvac_mode is not None:
+        if self._acting is not Mode.OBSERVE and reading.hvac_mode is not None and not settling:
             self._drive_thermostat(now_s, reading, decision, commands, problems)
         return RunnerStep(
-            self._mode,
+            self._acting,
             decision,
             tuple(commands),
             frozenset(problems),
@@ -346,33 +404,57 @@ class ZoneRunner:
             target_before if changed else None,
         )
 
-    def _follow_thermostat(self, now_s: float, reading: ThermostatReading) -> bool:
-        """Take over a setpoint changed on the thermostat itself. Return whether the target changed."""
+    def _follow_thermostat(self, now_s: float, reading: ThermostatReading) -> tuple[bool, bool]:
+        """Take over a setpoint set on the thermostat itself.
+
+        Return whether the target changed, and whether such a setpoint is still settling.
+        """
         setpoint = reading.setpoint
-        if setpoint is None:
-            return False
-        if self._mode is Mode.OBSERVE:
-            seen, self._seen_setpoint = self._seen_setpoint, setpoint
-            if seen is None or abs(setpoint - seen) < 0.01:
-                return False
-            return self._set_target(setpoint)
+        if setpoint is None or not self._set_by_hand(now_s, reading, setpoint):
+            self._candidate = None
+            return False, False
+        if self._candidate is None or abs(self._candidate[0] - setpoint) >= 0.01:
+            self._candidate = (setpoint, now_s)
+        if now_s - self._candidate[1] < self._config.settle_s:
+            return False, True
+        self._candidate = None
         self._seen_setpoint = setpoint
+        self._confirmed = False
+        return self._set_target(setpoint), False
+
+    def _set_by_hand(self, now_s: float, reading: ThermostatReading, setpoint: float) -> bool:
+        """Return whether the thermostat holds a setpoint that someone set on it."""
+        if self._acting is Mode.OBSERVE:
+            # The thermostat regulates on its own, so its setpoint is the target.
+            seen = self._seen_setpoint
+            if seen is None or abs(setpoint - seen) < 0.01:
+                self._seen_setpoint = setpoint
+                return False
+            return True
         commanded = self._watchdog.commanded
         if commanded is None:
             return False
         if abs(setpoint - commanded) < 0.01:
             # Read straight after a write it may be an optimistic value, so it counts only later.
-            if self._watchdog.settled(now_s):
+            if self._watchdog.settled(now_s) and self._in_own_preset(reading):
                 self._confirmed = True
             return False
-        known = (self._previous_commanded, self._controller.target)
-        if not self._confirmed or any(value is not None and abs(setpoint - value) < 0.01 for value in known):
-            # A command that did not arrive, or the plain target handed back before.
+        if not self._confirmed:
             return False
-        changed = self._set_target(self.target + setpoint - commanded)
-        # The thermostat already holds this setpoint, which belongs to the new target.
-        self._watchdog.command(now_s, setpoint)
-        return changed
+        if self._uses_presets():
+            return reading.preset_mode is not None and not self._in_own_preset(reading)
+        # A command that did not arrive, or the plain target handed back before.
+        known = (self._previous_commanded, self._controller.target)
+        return not any(value is not None and abs(setpoint - value) < 0.01 for value in known)
+
+    def _uses_presets(self) -> bool:
+        return self._config.presets is not None and self._acting is Mode.ACTIVE
+
+    def _in_own_preset(self, reading: ThermostatReading) -> bool:
+        presets = self._config.presets
+        if not self._uses_presets() or presets is None:
+            return True
+        return reading.preset_mode in (presets.open, presets.closed)
 
     def _set_target(self, value: float) -> bool:
         config = self._config
@@ -412,13 +494,21 @@ class ZoneRunner:
         commands: list[Command],
         problems: set[Problem],
     ) -> None:
-        if self._mode is Mode.ACTIVE and not self._ensure_heat_mode(now_s, reading, commands, problems):
+        if self._acting is Mode.ACTIVE and not self._ensure_heat_mode(now_s, reading, commands, problems):
             return
         desired = self._desired_setpoint(decision)
         if desired is None:
             return
+        presets = self._config.presets
+        preset = None
+        if presets is not None and self._acting is Mode.ACTIVE and decision.status is not ZoneStatus.HANDBACK:
+            self._sync_presets(now_s, reading, presets, commands)
+            preset = presets.open if decision.valve_open else presets.closed
         if desired != self._watchdog.commanded:
-            if reading.setpoint != desired:
+            if preset is not None:
+                if reading.preset_mode != preset:
+                    self._send_preset(commands, preset)
+            elif reading.setpoint != desired:
                 self._send(commands, desired)
             self._previous_commanded = self._watchdog.commanded
             self._confirmed = False
@@ -427,10 +517,37 @@ class ZoneRunner:
             verdict = self._watchdog.check(now_s, reading.setpoint, reading.is_heating, reading.temperature)
             if verdict is not WatchdogResult.OK:
                 self._resends += 1
-                self._send(commands, desired)
+                if preset is not None:
+                    self._send_preset(commands, preset)
+                else:
+                    self._send(commands, desired)
                 self._watchdog.command(now_s, desired)
         if self._watchdog.mismatches >= self._config.watchdog.alert_after:
             problems.add(Problem.THERMOSTAT_NOT_FOLLOWING)
+
+    def _sync_presets(
+        self, now_s: float, reading: ThermostatReading, presets: PresetConfig, commands: list[Command]
+    ) -> None:
+        """Keep the temperatures of the presets at the open and closed setpoints of the target."""
+        target = self._controller.target
+        valve = self._controller.valve
+        wanted = (
+            (presets.open, reading.open_preset_temperature, open_setpoint(target, valve)),
+            (presets.closed, reading.closed_preset_temperature, closed_setpoint(target, valve)),
+        )
+        for name, current, temperature in wanted:
+            if current is not None and abs(current - temperature) < 0.01:
+                continue
+            sent = self._preset_sent.get(name)
+            if sent is not None and abs(sent[0] - temperature) < 0.01 and now_s - sent[1] < self._config.heat_mode_retry_s:
+                continue
+            self._preset_sent[name] = (temperature, now_s)
+            commands.append(Command(CommandKind.SET_PRESET_TEMPERATURE, temperature, name))
+            self._writes += 1
+
+    def _send_preset(self, commands: list[Command], preset: str) -> None:
+        commands.append(Command(CommandKind.SET_PRESET, preset=preset))
+        self._writes += 1
 
     def _ensure_heat_mode(
         self,
@@ -455,7 +572,7 @@ class ZoneRunner:
         return True
 
     def _desired_setpoint(self, decision: ZoneDecision) -> float | None:
-        if self._mode is Mode.HANDBACK or decision.status is ZoneStatus.HANDBACK:
+        if self._acting is Mode.HANDBACK or decision.status is ZoneStatus.HANDBACK:
             return self._controller.target
         if decision.status is ZoneStatus.INITIALIZING:
             return None

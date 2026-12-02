@@ -9,6 +9,7 @@ and saved here. Whether the fireplace burns is worked out here once for the whol
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Mapping
 from typing import Any
 
@@ -43,6 +44,7 @@ from .const import (
 from .core.fire import FireDetector
 from .core.sun import SunSignal
 
+_LOGGER = logging.getLogger(__package__)
 _SETTINGS = f"{DOMAIN}_settings"
 _LOCK = f"{DOMAIN}_settings_lock"
 _WATER_SCHEMA = vol.Schema(
@@ -68,6 +70,8 @@ class GlobalSettings:
         self.max_water = MAX_WATER_TEMPERATURE
         # Updated every minute by the shared settings entry while it runs.
         self.fire = FireDetector()
+        # The control switch. Off, nothing is written or watched.
+        self.enabled = True
         self._sun = SunSignal()
         self._sun_entity: str | None = None  # the PV sensor whose full sun the signal holds
         self._last_save_s: float | None = None
@@ -76,6 +80,7 @@ class GlobalSettings:
         """Restore the water temperature and what was learned about full sun."""
         stored = await self._store.async_load() or {}
         self.water_temperature = stored.get(CONF_WATER_TEMPERATURE, DEFAULT_WATER_TEMPERATURE)
+        self.enabled = stored.get("enabled", True)
         self._sun = SunSignal(**stored.get("sun", {}))
         self._sun_entity = stored.get(CONF_PV_ENTITY)
         self.fire = FireDetector(**stored.get("fire", {}))
@@ -111,6 +116,11 @@ class GlobalSettings:
             and self._hass.states.get(entity_id) is None
         )
 
+    async def async_set_enabled(self, value: bool) -> None:
+        """Switch control on or off, and save it."""
+        self.enabled = value
+        await self._store.async_save(self._stored())
+
     async def async_set_water_temperature(self, value: float) -> None:
         """Change and save the water temperature."""
         self.water_temperature = value
@@ -140,6 +150,7 @@ class GlobalSettings:
         """Return the settings and what is known about full sun, for diagnostics."""
         return {
             CONF_WATER_TEMPERATURE: self.water_temperature,
+            "enabled": self.enabled,
             CONF_OUTDOOR_ENTITY: self.outdoor_entity,
             CONF_PV_ENTITY: self.pv_entity,
             CONF_REPORT_ENTITIES: self.report_entities,
@@ -165,6 +176,7 @@ class GlobalSettings:
     def _stored(self) -> dict[str, Any]:
         return {
             CONF_WATER_TEMPERATURE: self.water_temperature,
+            "enabled": self.enabled,
             CONF_PV_ENTITY: self._sun_entity,
             "sun": self._sun.snapshot(),
             "fire": self.fire.snapshot(),
@@ -197,6 +209,27 @@ async def _async_refresh_rooms(hass: HomeAssistant) -> None:
     for entry in hass.config_entries.async_entries(DOMAIN):
         if is_room_entry(entry) and entry.state is ConfigEntryState.LOADED:
             await entry.runtime_data.async_refresh()
+
+
+async def async_set_control(hass: HomeAssistant, enabled: bool) -> None:
+    """Switch What the Heat on or off as a whole.
+
+    Off, everything is handed back once: the thermostats get their targets, the circuits are
+    switched on and the heat pump goes back to its own mode. Then every entry stops writing.
+    """
+    settings = await async_get_settings(hass)
+    if settings.enabled == enabled:
+        return
+    _LOGGER.warning("What the Heat control switched %s", "on" if enabled else "off: handing everything back")
+    await settings.async_set_enabled(enabled)
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        if entry.state is not ConfigEntryState.LOADED:
+            continue
+        coordinator = entry.runtime_data
+        if not enabled:
+            await coordinator.async_release()
+        coordinator.runner.set_suspended(not enabled)
+        await coordinator.async_refresh()
 
 
 async def async_apply_settings(hass: HomeAssistant, options: Mapping[str, Any]) -> None:

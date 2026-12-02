@@ -98,6 +98,21 @@ class HeatSourceTest(unittest.TestCase):
         step = run(runner, device, needs, 0.2, start_s=2.1 * HOUR, buffer_top=34.0, fire=True)
         self.assertEqual(step.status, HeatSourceStatus.FIRE)
 
+    def test_with_every_circuit_switched_off_the_heat_pump_waits_at_its_lowest(self) -> None:
+        device = HeatPump()
+        runner = HeatSourceRunner()
+        off = [CircuitNeed(32.0, False, running=False), CircuitNeed(31.0, True, running=False)]
+        step = run(runner, device, off, 0.2)
+        self.assertEqual(device.target, 35.0)
+        step = run(runner, device, off, 0.1, start_s=0.2 * HOUR)
+        self.assertEqual(step.status, HeatSourceStatus.IDLE)
+        self.assertEqual(device.target, 25.0)
+        self.assertEqual(device.mode, "heat")
+        self.assertEqual(step.margin, 3.0)
+        step = run(runner, device, [CircuitNeed(32.0, False), off[1]], 0.0, start_s=0.4 * HOUR)
+        self.assertEqual(step.status, HeatSourceStatus.NORMAL)
+        self.assertEqual(device.target, 35.0)
+
     def test_a_fire_with_a_cool_buffer_leaves_the_heat_pump_working(self) -> None:
         step = run(HeatSourceRunner(), HeatPump(), [CircuitNeed(32.0, False)], 0.1, buffer_top=32.5, fire=True)
         self.assertEqual(step.status, HeatSourceStatus.NORMAL)

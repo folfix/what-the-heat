@@ -196,7 +196,8 @@ Worked example with `k1 = 0.27`, `k3 = 0.94`, target 21 °C, 3 °C outdoors: `L 
 - Control uses the setpoint only. `hvac_mode` stays on `heat`, in manual mode, with no device schedule.
 - Commands are tagged with a context so that user changes can be recognised.
 - The watchdog compares the commanded state with later reads and `hvac_action`, retries, and raises an alert after 3 consecutive mismatches. The commanded state is stored by the controller, separately from what is read back.
-- Wall display and manual changes: the display shows the open or closed setpoint, target ±3 °C. A setpoint changed on the thermostat itself, on the wall or in its own app, moves the target by the same amount (owner decision, 2026-12-02), so one step up means half a degree warmer whatever the display showed, and the display keeps what was set until the valve next switches. A setpoint counts as changed by hand when it is none of the latest command, the one before it and the plain target, and only once the thermostat has reported the latest command after the 2 minute grace period, so a command that did not arrive is sent again instead of being taken for a change. The target stays within 5-30 °C. In hand back mode the target becomes the new setpoint, and in observe mode it follows the thermostat's setpoint, since the thermostat regulates on its own then. The device's presets were considered as the marker: the wall would still show target ±3 °C, what a step does in a preset was not known, and switching presets and keeping their temperatures in step would cost writes of its own.
+- Presets as the valve (owner decision, 2026-12-02): where the thermostat has presets and the room names the entities holding their temperatures, the valve is opened and closed by switching between two presets, comfort and sleep on the MTS200, and their temperatures are kept at the open and closed setpoints, target ±3 °C. They are written only when the target changes, and put back if changed elsewhere. Without presets the setpoint itself does it, as before.
+- Wall display and manual changes: a setpoint set on the thermostat itself, on the wall or in its own app, becomes the room's target exactly (owner decision, 2026-12-02): set 20 and the target is 20, although getting there from a display of target + 3 °C takes many steps. The owner checked that a step on the wall takes the MTS200 out of its preset into custom, which marks the change. Without presets, a setpoint counts as set by hand when it is none of the latest command, the one before it and the plain target, and only once the thermostat has reported the latest command after the 2 minute grace period, so a command that did not arrive is sent again instead of being taken for a change. The new setpoint becomes the target once it has not changed for 2 minutes, and nothing is written to the thermostat meanwhile, so that the target does not follow someone still pressing. The target stays within 5-30 °C. In observe mode the target follows the thermostat's setpoint, since the thermostat regulates on its own then. A version released earlier the same day shifted the target by the change instead; the owner preferred exact values.
 
 ### 6.4 L1: zone
 
@@ -229,13 +230,17 @@ The demand flows upwards, each link slower than the one below: the rooms set the
 - The rooms counted are those in active or observe mode with a normal status. A room on no circuit uses the global setting below.
 - A setpoint the valve does not take is sent again after 10 minutes, and reported after 3 attempts. In hand back mode the valve keeps its own setpoint. On switching to active, the circuit starts from the valve's setpoint.
 - Nothing is decided from the valve's opening, only from temperatures.
+- With a circuit switch, the circuit is switched off as soon as no room on it heats, so that its pump does not run against closed loops, and on as soon as one does (owner decision, 2026-12-02). A room heats while its thermostat's relay is on, or while the controller has just asked its valve to open, so that the circuit does not stop between one room closing and another opening. A room whose state is unknown keeps the circuit on. While the circuit is off, and for 10 minutes after it comes back on, the rooms keep the water from before and the circuit does not count as short. Hand back and unloading leave it switched on. This replaced setting some thermostats to 30 °C to keep a loop open.
 
 **Heat source.** It asks the heat pump for the highest setpoint of the circuits plus a margin, rounded up to a whole degree:
 
 - The margin starts at 3 K and stays between 1 and 8 K. It grows by 1 K after a circuit has been short for 30 minutes, and shrinks by 1 K after none has been short for 6 hours, so it finds the smallest margin that works. It learns nothing while the heat pump heats domestic hot water, nor while the fire takes over.
 - The water temperature asked for never exceeds the highest allowed one, 38 °C at most, which the owner can lower in the shared settings. It protects the floors. While a circuit falls short at that limit, the status says so.
 - While the fire burns and the buffer top is at least 1 K above the highest circuit setpoint, the heat pump is asked for its lowest temperature, so that the compressor stops and the fire does the work. It gets the normal target back once the buffer falls below the need or the fire ends, and may hand over to the fire again only an hour later, so that the compressor does not cycle with the buffer.
+- When every circuit has been switched off for 15 minutes, the heat pump is asked for its lowest temperature, and gets its target back as soon as a circuit comes on. Switching it off instead was rejected: an automation of the owner switches it back on after 30 seconds, and the lowest temperature stops the compressor just as well.
 - The heat pump is switched to heat mode for this. When there is no circuit to serve for 30 minutes, in hand back mode, and when the integration stops, it goes back to its own mode, auto, which is its weather curve. After handing back it is left alone.
+
+**Control switch.** One switch for the whole integration, on the shared settings' device and on the sidebar page, for when anything goes wrong (owner decision, 2026-12-02). Switching it off hands everything back once: the thermostats get their targets in custom mode, the circuits are switched on and the heat pump goes back to auto. After that nothing is written or watched, so anything may be changed by hand, and the rooms only calculate, as in observe mode. Every room, circuit and the heat source keeps its own mode and what it learned, and takes over again when the switch is turned on. The switch survives restarts.
 
 **Global setting.** One value, by default 30 °C, in the range 20-38 °C, for rooms on no circuit. It may change over time, so it is set on the sidebar page or with the service `what_the_heat.set_water_temperature`.
 
@@ -275,6 +280,7 @@ New values are blended in (85% old, 15% new). No deliberate cooling of rooms is 
 | Circuit readings lost (eModul down) | After 30 min the rooms get the valve's last setpoint. No setpoint is written without a reading of the valve, which keeps its last one. |
 | Heat pump unreachable (SmartThings down) | It keeps its last mode and water temperature, which never exceeds the highest allowed one. Commands are repeated every 5 min and reported after 3 attempts. |
 | No circuit to serve | After 30 min the heat pump goes back to auto, its own weather curve. |
+| Control switched off | Everything is handed back once, and nothing is written or watched until it is switched on again. |
 | Integration unloaded or crashed (heat source) | The heat pump goes back to auto when the shared settings entry unloads, which also happens on every restart. After a crash or a power cut of Home Assistant it stays in heat mode at its last water temperature. |
 | Fireplace sensors lost | The fire counts as unknown: no fire correction, and the heat pump is not held back. |
 | Forecast lost | Current outdoor temperature is used, and solar feed-forward is disabled. |
@@ -338,6 +344,10 @@ docs/
 | Heat pump water | Highest circuit setpoint plus a margin of 3 K at first, 1-8 K, up after 30 min of a short circuit, down after 6 h without one, whole degrees, never above 38 °C | owner (limit), this project |
 | Fire takes over | Buffer top 1 K above the need; back below the need; again after 1 h at the earliest | this project, unverified |
 | Heat pump handed back | After 30 min without a circuit, in hand back mode and on unload, to auto | owner |
+| Heat pump idle | Lowest temperature after 15 min with every circuit switched off | owner, this project |
+| Circuit switch | Off as soon as no room heats or is about to open, on as soon as one does; the water from before is kept while off and 10 min after | owner |
+| Presets | Comfort opens and sleep closes, at target ±3 °C | owner, MTS200 |
+| Setpoint set on the thermostat | Becomes the target after 2 min unchanged, within 5-30 °C | owner |
 | Valve exercise | 7 days, 15 min | RoomMind (interval) |
 
 ---
@@ -599,7 +609,9 @@ All based on what can be measured: air temperature and valve state.
 | Built from scratch, with existing projects as references | Owner decision |
 | Home Assistant custom integration in Python | All layers in one codebase, first-class entities, restore state, existing test tooling |
 | Control through thermostat setpoints in a ±3 °C band | Safe when the software is not running, and wide enough to switch a thermostat with a dead zone of up to 2.5 °C |
-| A setpoint changed on the thermostat moves the target by the same amount | Owner decision: the wall stays usable. Taking the new setpoint as the target would make a step up on a closed valve's display a colder target. |
+| A setpoint set on the thermostat becomes the target exactly, marked by leaving the presets | Owner decision: precise values on the wall, accepting many steps from a display of target ±3 °C |
+| A circuit is switched off while no room on it heats, and the heat pump waits at its lowest while all are off | Owner decision: the circulation pump must not run against closed loops, and switching the heat pump off would fight the owner's automation |
+| One control switch hands everything back and then leaves it alone | Owner decision, for emergencies |
 | No floor temperature anywhere in the control path | No sensors exist, and simulation shows it is not needed |
 | Learning through small per-room layers rather than a neural network | Limited data, explainability, safety |
 | ~~No reading or control of the buffer or heat pump, and one global water temperature~~ | Owner decision, replaced on 2026-12-02 |

@@ -5,14 +5,25 @@ from __future__ import annotations
 from typing import Any
 
 DOMAIN = "what_the_heat"
-VERSION = "0.13.0"
-PLATFORMS = ["binary_sensor", "button", "climate", "number", "select", "sensor"]
-# The shared settings and each circuit have fewer entities than a room.
-SHARED_PLATFORMS = ["binary_sensor", "select", "sensor"]
+VERSION = "0.14.0"
+PLATFORMS = ["binary_sensor", "button", "climate", "number", "select", "sensor", "switch"]
+# A circuit has fewer entities than a room, and the shared settings add the control switch.
+CIRCUIT_PLATFORMS = ["binary_sensor", "select", "sensor"]
+SHARED_PLATFORMS = ["binary_sensor", "select", "sensor", "switch"]
+# The device of the shared settings, with the heat source and the control switch.
+SHARED_DEVICE_NAME = "What the Heat"
 
 CONF_THERMOSTAT = "thermostat"
 CONF_TARGET = "target"
 CONF_PHASE_OFFSET = "phase_offset"
+# The thermostat's presets that open and close the valve, and the entities holding their temperatures.
+CONF_OPEN_PRESET = "open_preset"
+CONF_CLOSED_PRESET = "closed_preset"
+CONF_OPEN_PRESET_ENTITY = "open_preset_entity"
+CONF_CLOSED_PRESET_ENTITY = "closed_preset_entity"
+DEFAULT_OPEN_PRESET = "comfort"
+DEFAULT_CLOSED_PRESET = "sleep"
+ROOM_ENTITY_KEYS = (CONF_OPEN_PRESET_ENTITY, CONF_CLOSED_PRESET_ENTITY)
 # Shared by all rooms: the water temperature on the sidebar page, the sensors in the
 # integration's own settings entry.
 CONF_WATER_TEMPERATURE = "water_temperature"
@@ -35,6 +46,7 @@ CONF_SETPOINT_ENTITY = "setpoint_entity"
 CONF_MIN_SETPOINT = "min_setpoint"
 CONF_MAX_SETPOINT = "max_setpoint"
 CONF_ROOMS = "rooms"
+CONF_SWITCH_ENTITY = "switch_entity"
 # The single-entity settings that follow a renamed entity ID.
 SHARED_ENTITY_KEYS = (
     CONF_OUTDOOR_ENTITY,
@@ -45,7 +57,7 @@ SHARED_ENTITY_KEYS = (
     CONF_FIREPLACE_ENTITY,
     CONF_FIREPLACE_PUMP_ENTITY,
 )
-CIRCUIT_ENTITY_KEYS = (CONF_SUPPLY_ENTITY, CONF_SETPOINT_ENTITY)
+CIRCUIT_ENTITY_KEYS = (CONF_SUPPLY_ENTITY, CONF_SETPOINT_ENTITY, CONF_SWITCH_ENTITY)
 SETTINGS_ID = "shared_settings"
 # Home Assistant lists entries by title, and the gear sorts before letters and digits.
 SETTINGS_TITLE = "⚙ Shared settings"

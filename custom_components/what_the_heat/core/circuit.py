@@ -2,7 +2,8 @@
 
 The circuit looks for the lowest water temperature at which its neediest room still keeps
 up, so that the loops stay open for long at low water. The rooms on it get the water the
-circuit measures, which scales their open time.
+circuit measures, which scales their open time. While no room on it heats, the circuit is
+switched off, so that its pump does not run against closed loops.
 """
 
 from __future__ import annotations
@@ -55,6 +56,12 @@ class CircuitConfig:
     alert_after: int = 3
     # Longer gaps between steps count only this much towards the timers.
     max_step_s: float = 5 * 60.0
+    # The circuit is switched off once no room on it has heated for this long, and on as soon
+    # as one heats. Stopping the pump while the actuators still close does no harm.
+    off_after_s: float = 0.0
+    # After the circuit comes back on, its water needs this long to arrive, so the rooms keep
+    # the water from before it went off.
+    restart_s: float = 10 * 60.0
 
 
 class CircuitStatus(Enum):
@@ -63,6 +70,7 @@ class CircuitStatus(Enum):
     NORMAL = "normal"
     BELOW_SETPOINT = "below_setpoint"
     NO_READINGS = "no_readings"
+    SWITCHED_OFF = "switched_off"
 
 
 @dataclass(frozen=True)
@@ -80,6 +88,8 @@ class CircuitStep:
     command: float | None  # a setpoint to write to the mixing valve now
     problems: frozenset[str]
     writes: int
+    switch_command: bool | None = None  # switch the circuit on (True) or off (False) now
+    wants_on: bool = True  # whether a room on the circuit needs it
 
     @property
     def need(self) -> float | None:
@@ -104,6 +114,7 @@ class CircuitRunner:
     ) -> None:
         self._config = config or CircuitConfig()
         self._mode = mode
+        self._suspended = False
         self._setpoint = setpoint
         self._writes = writes
         self._water = ExponentialFilter(self._config.water_smoothing_s)
@@ -115,6 +126,12 @@ class CircuitRunner:
         self._commanded: float | None = None
         self._sent_s = 0.0
         self._failures = 0
+        self._idle_s = 0.0
+        self._was_on: bool | None = None
+        self._held_until_s = 0.0
+        self._switch_sent: bool | None = None
+        self._switch_sent_s = 0.0
+        self._switch_failures = 0
 
     @property
     def mode(self) -> Mode:
@@ -126,6 +143,28 @@ class CircuitRunner:
         """Return the circuit's settings."""
         return self._config
 
+    @property
+    def _acting(self) -> Mode:
+        """Return the mode in force. While the whole integration is switched off, nothing is
+        written and nothing is watched, as in observe mode, so the owner may change anything.
+        """
+        return Mode.OBSERVE if self._suspended else self._mode
+
+    @property
+    def suspended(self) -> bool:
+        """Return whether the whole integration is switched off."""
+        return self._suspended
+
+    def set_suspended(self, suspended: bool) -> None:
+        """Stop writing to the mixing valve and the switch while the whole integration is off, keeping the circuit's own mode."""
+        if suspended == self._suspended:
+            return
+        self._suspended = suspended
+        self._commanded = None
+        self._failures = 0
+        self._switch_sent = None
+        self._switch_failures = 0
+
     def set_mode(self, mode: Mode) -> None:
         """Change who is in charge of the mixing valve."""
         if mode is self._mode:
@@ -136,6 +175,8 @@ class CircuitRunner:
         self._raise_s = self._lower_s = 0.0
         self._commanded = None
         self._failures = 0
+        self._switch_sent = None
+        self._switch_failures = 0
 
     def snapshot(self) -> dict:
         """Return the state worth keeping across a restart."""
@@ -161,24 +202,35 @@ class CircuitRunner:
         actual: float | None,
         device_min: float | None = None,
         device_max: float | None = None,
+        heating: list[bool | None] | None = None,
+        switch_on: bool | None = None,
     ) -> CircuitStep:
         """Advance by one step.
 
         `rooms` are the rooms on the circuit that the controller is calculating for, `supply`
         the measured water going into the floor and `actual` the mixing valve's setpoint as
-        it reports it, each None while unknown.
+        it reports it, each None while unknown. `heating` holds whether each room's
+        thermostat heats, and `switch_on` whether the circuit is switched on, None without a
+        switch.
         """
         config = self._config
         dt_s = 0.0 if self._last_step_s is None else max(0.0, now_s - self._last_step_s)
         self._last_step_s = now_s
         step_s = min(dt_s, config.max_step_s)
-        if supply is not None:
+        wants_on = self._wants_on(heating or [], step_s)
+        if switch_on and self._was_on is False:
+            self._held_until_s = now_s + config.restart_s
+        if switch_on is not None:
+            self._was_on = switch_on
+        # While the circuit is off, and until its water arrives again, the rooms keep the water from before.
+        held = self._water.value is not None and (switch_on is False or now_s < self._held_until_s)
+        if supply is not None and not held:
             self._water.update(supply, dt_s if self._last_supply_s is not None else 0.0)
             self._last_supply_s = now_s
-        fresh = self._last_supply_s is not None and now_s - self._last_supply_s <= config.stale_s
+        fresh = held or (self._last_supply_s is not None and now_s - self._last_supply_s <= config.stale_s)
         low, high = self._limits(device_min, device_max)
 
-        if self._mode is Mode.HANDBACK:
+        if self._acting is Mode.HANDBACK:
             self._setpoint = actual
         elif self._setpoint is None and actual is not None:
             self._setpoint = self._clamp(actual, low, high)
@@ -187,7 +239,7 @@ class CircuitRunner:
 
         water = self._water.value if fresh else (actual if actual is not None else self._setpoint)
         reference = actual if actual is not None else self._setpoint
-        if fresh and reference is not None and water is not None and water < reference - config.below_margin:
+        if not held and fresh and reference is not None and water is not None and water < reference - config.below_margin:
             self._below_s += step_s
         else:
             self._below_s = 0.0
@@ -195,17 +247,61 @@ class CircuitRunner:
 
         highest = max((room.duty for room in rooms), default=None)
         neediest = max(rooms, key=lambda room: room.duty).name if rooms else None
-        if self._mode is not Mode.HANDBACK and self._setpoint is not None:
+        if self._acting is not Mode.HANDBACK and self._setpoint is not None:
             self._adjust(rooms, highest, below, step_s, low, high)
 
         command = None
-        if self._mode is Mode.ACTIVE and self._setpoint is not None and actual is not None:
+        if self._acting is Mode.ACTIVE and self._setpoint is not None and actual is not None:
             command = self._command(now_s, actual)
-        status = CircuitStatus.NO_READINGS if not fresh else CircuitStatus.BELOW_SETPOINT if below else CircuitStatus.NORMAL
-        problems = frozenset({NOT_FOLLOWING}) if self._failures >= config.alert_after else frozenset()
+        switch_command = None
+        if self._acting is not Mode.OBSERVE and switch_on is not None:
+            # Hand back leaves the circuit switched on, as it is without this integration.
+            switch_command = self._switch(now_s, switch_on, wants_on or self._acting is Mode.HANDBACK)
+        if switch_on is False:
+            status = CircuitStatus.SWITCHED_OFF
+        elif not fresh:
+            status = CircuitStatus.NO_READINGS
+        else:
+            status = CircuitStatus.BELOW_SETPOINT if below else CircuitStatus.NORMAL
+        failing = max(self._failures, self._switch_failures) >= config.alert_after
+        problems = frozenset({NOT_FOLLOWING}) if failing else frozenset()
         return CircuitStep(
-            self._mode, status, self._setpoint, actual, water, below, highest, neediest, command, problems, self._writes
+            self._acting,
+            status,
+            self._setpoint,
+            actual,
+            water,
+            below,
+            highest,
+            neediest,
+            command,
+            problems,
+            self._writes,
+            switch_command,
+            wants_on,
         )
+
+    def _wants_on(self, heating: list[bool | None], step_s: float) -> bool:
+        """Return whether the circuit should run: while a room heats, or one is unknown."""
+        if not heating or any(value is not False for value in heating):
+            self._idle_s = 0.0
+            return True
+        self._idle_s += step_s
+        return self._idle_s < self._config.off_after_s
+
+    def _switch(self, now_s: float, switch_on: bool, wanted: bool) -> bool | None:
+        if switch_on == wanted:
+            self._switch_failures = 0
+            self._switch_sent = None
+            return None
+        if self._switch_sent == wanted:
+            if now_s - self._switch_sent_s < self._config.retry_s:
+                return None
+            self._switch_failures += 1
+        self._switch_sent = wanted
+        self._switch_sent_s = now_s
+        self._writes += 1
+        return wanted
 
     def _adjust(
         self, rooms: list[RoomDemand], highest: float | None, below: bool, step_s: float, low: float, high: float

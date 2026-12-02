@@ -17,6 +17,7 @@ from .const import (
     CIRCUIT_ENTITY_KEYS,
     CONF_REPORT_ENTITIES,
     CONF_THERMOSTAT,
+    ROOM_ENTITY_KEYS,
     SHARED_ENTITY_KEYS,
     is_circuit_entry,
     is_settings_entry,
@@ -35,7 +36,8 @@ def _chosen(entry: ConfigEntry) -> list[str]:
     elif is_circuit_entry(entry):
         chosen = [entry.options.get(key) for key in CIRCUIT_ENTITY_KEYS]
     else:
-        chosen = [entry.data.get(CONF_THERMOSTAT)]
+        config = {**entry.data, **entry.options}
+        chosen = [entry.data.get(CONF_THERMOSTAT), *(config.get(key) for key in ROOM_ENTITY_KEYS)]
     return [entity_id for entity_id in chosen if entity_id]
 
 
@@ -77,5 +79,11 @@ def async_follow_renames(hass: HomeAssistant, entry: ConfigEntry) -> Callable[[]
                 hass.config_entries.async_update_entry(entry, options=options)
         elif entry.data.get(CONF_THERMOSTAT) == old:
             hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_THERMOSTAT: new}, unique_id=new)
+        else:
+            options = renamed_options({**entry.data, **entry.options}, old, new, ROOM_ENTITY_KEYS)
+            if options is not None:
+                hass.config_entries.async_update_entry(
+                    entry, options={key: value for key, value in options.items() if key in (*ROOM_ENTITY_KEYS, *entry.options)}
+                )
 
     return async_track_entity_registry_updated_event(hass, chosen, _renamed)

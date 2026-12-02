@@ -116,12 +116,14 @@ class HouseCoordinator(DataUpdateCoordinator[HouseData]):
 
     def _needs(self) -> list[CircuitNeed]:
         from .circuit_coordinator import running_circuits  # noqa: PLC0415
+        from .core.circuit import CircuitStatus  # noqa: PLC0415
 
         needs = []
         for circuit in running_circuits(self.hass):
             data = circuit.data
             if data is not None and data.step.need is not None:
-                needs.append(CircuitNeed(data.step.need, data.step.below))
+                running = data.step.status is not CircuitStatus.SWITCHED_OFF
+                needs.append(CircuitNeed(data.step.need, data.step.below, running))
         return needs
 
     def _read_on(self, entity_id: str | None) -> bool | None:
@@ -140,6 +142,7 @@ class HouseCoordinator(DataUpdateCoordinator[HouseData]):
         hot_water_state = available_state(self.hass, settings.hot_water_entity)
         hot_water = None if hot_water_state is None else hot_water_state.state in HOT_WATER_STATES
         step = reading = None
+        self.runner.set_suspended(not settings.enabled)
         if settings.heat_pump_entity is not None:
             reading = read_heat_pump(self.hass, settings.heat_pump_entity)
             step = self.runner.step(now_s, self._needs(), reading, buffer_top, hot_water, fire)
@@ -208,7 +211,7 @@ class HouseCoordinator(DataUpdateCoordinator[HouseData]):
         self.settings.fire.update(dt_util.utcnow().timestamp(), None, None)
         persistent_notification.async_dismiss(self.hass, f"{DOMAIN}_heat_source")
         entity_id = self.settings.heat_pump_entity
-        if entity_id is None or self.runner.mode is not Mode.ACTIVE:
+        if entity_id is None or self.runner.mode is not Mode.ACTIVE or self.runner.suspended:
             return
         reading = read_heat_pump(self.hass, entity_id)
         fallback = self.runner.config.fallback_mode

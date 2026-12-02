@@ -26,7 +26,13 @@ If everything stops, the thermostat keeps its last setpoint and holds the room n
 
 ### Changing the target on the thermostat
 
-The thermostat on the wall shows the open or closed setpoint, 3 °C above or below the target. Changing it there, or in the thermostat's own app, moves the room's target by the same amount: one step down is half a degree cooler, whatever the display showed. The display keeps what was set until the valve next opens or closes. A command the thermostat did not take is sent again, not taken for a change. In hand back mode the target becomes the new setpoint, and in observe mode it simply follows the thermostat.
+Where the thermostat has presets, such as the comfort and sleep presets of a Meross MTS200, the valve is opened and closed by switching between them, and their temperatures are kept at the target plus and minus 3 °C. Adding a room asks for them, and finds them by itself on a Meross thermostat.
+
+A setpoint set on the thermostat itself, on the wall or in its own app, becomes the room's target exactly: set 20 and the target is 20. A step on the wall takes the thermostat out of its preset, which marks the change. The new setpoint counts once it has not changed for 2 minutes, and nothing is written to the thermostat meanwhile. Without presets the same works through the setpoint: a value the integration did not send counts as set by hand, while a command the thermostat did not take is sent again. In observe mode the target follows the thermostat.
+
+### Switching it all off
+
+The **Control** switch, also on the **What the Heat** page, switches the whole integration off for when anything goes wrong. Off, it hands everything back once: the thermostats get their targets in custom mode, the circuits are switched on and the heat pump goes back to auto. After that nothing is written or watched, so you may change anything by hand. Switched on again, everything takes over where it was, with its own mode and what it learned.
 
 ### Modes
 
@@ -58,12 +64,15 @@ A circuit is a mixing valve that sets the water for the floors of some rooms, us
 - The setpoint goes up 1 °C when a room has been fully open and below its target for an hour, and down 1 °C when no room has needed 70% opening for 3 hours. So the neediest room stays open most of the time, at the lowest water that keeps up.
 - When the water stays more than 1 °C below the setpoint, the source cannot deliver it. The circuit then waits, and the heat source raises its margin.
 - Nothing is decided from the valve's opening, only from temperatures. Without a setpoint entity the circuit only measures.
+- With a **circuit switch**, the circuit and its pump are switched off as soon as no room on it heats, and on as soon as one does. So no thermostat has to stay at 30 °C to keep a loop open for the pump.
 
 In simulation, with assumed rooms sharing one circuit, this held the rooms better than any fixed setpoint tried, at a lower mean water temperature than fixed 35 °C. It has not yet been measured in a real house.
 
 ### Heat source
 
 With a heat pump set, the integration switches it to heat mode and asks for the highest setpoint of the circuits plus a margin. The margin starts at 3 °C, grows when a circuit falls short and shrinks when none does for 6 hours, never while hot water is being heated. The temperature asked for never exceeds the highest water temperature, which protects the floors.
+
+When every circuit has been switched off for 15 minutes, the heat pump is asked for its lowest temperature, which stops the compressor without switching the heat pump off.
 
 While the fireplace burns and the buffer is already warmer than the circuits need, the heat pump is asked for its lowest temperature, so that the fire does the work. It gets its target back when the buffer cools, and waits an hour before handing over to the fire again.
 

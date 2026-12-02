@@ -2,6 +2,15 @@
 
 Each version is also a GitHub release with the same notes, which Home Assistant shows when it offers the update.
 
+## 0.14.0
+
+- **Presets open and close the valve.** On a thermostat with presets, such as the Meross MTS200, the valve opens with the comfort preset and closes with the sleep preset, whose temperatures are kept at the target plus and minus 3 °C. Adding a room asks for them and finds them by itself on a Meross thermostat; for a room added before, set them with **Configure**.
+- **A setpoint set on the thermostat becomes the target exactly.** Set 20 on the wall and the target is 20. A step on the wall takes the thermostat out of its preset, which marks the change. It counts once it has not changed for 2 minutes, and nothing is written to the thermostat meanwhile. This replaces the shift by the same amount from 0.13.0.
+- **Circuit switch.** A circuit can have a switch, which turns it and its pump off as soon as no room on it heats, and on as soon as one does. No thermostat needs to stay at 30 °C any more to protect the pump.
+- When every circuit is switched off for 15 minutes, the heat pump is asked for its lowest temperature instead of being switched off.
+- **Control switch.** One switch, also on the **What the Heat** page, switches the whole integration off: the thermostats get their targets in custom mode, the circuits are switched on and the heat pump goes back to auto, once. After that nothing is controlled or watched until it is switched on again.
+- The device of the Shared settings is now called **What the Heat**, and holds the control switch, the heat source and the fire.
+
 ## 0.13.0
 
 - **Changing the target on the thermostat.** A setpoint changed on the wall, or in the thermostat's own app, moves the room's target by the same amount. The wall shows the open or closed setpoint, 3 °C above or below the target, so one step down there means half a degree cooler, and the display keeps what was set until the valve next opens or closes. Before, the integration overwrote such a change.

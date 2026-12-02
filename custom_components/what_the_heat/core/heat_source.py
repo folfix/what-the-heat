@@ -1,7 +1,9 @@
 """The heat pump behind the buffer: the water temperature it should make.
 
 The circuits say which water temperature they need, and the heat pump is asked for the
-highest of them plus a margin for the buffer and the mixing valves. The margin learns from
+highest of them plus a margin for the buffer and the mixing valves. While every circuit is
+switched off because no room heats, the heat pump is asked for its lowest temperature,
+which stops the compressor without switching the heat pump off. The margin learns from
 the circuits: it grows while one of them cannot reach its setpoint, and shrinks again while
 none falls short. While the fireplace burns and the buffer is already warm enough, the heat
 pump is asked for its lowest temperature, so that the fire does the work.
@@ -43,6 +45,9 @@ class HeatSourceConfig:
     # compressor does not start and stop with every swing of the buffer.
     fire_margin: float = 1.0
     fire_reentry_s: float = 3600.0
+    # The heat pump waits at its lowest temperature once every circuit has been switched off
+    # for this long, so that a short pause does not move it.
+    idle_after_s: float = 15 * 60.0
     # Without any need from the circuits for this long, the heat pump is handed back.
     stale_s: float = 30 * 60.0
     retry_s: float = 5 * 60.0
@@ -58,6 +63,7 @@ class HeatSourceStatus(Enum):
     NORMAL = "normal"
     FIRE = "fire"  # the fire covers the need, and the heat pump waits
     AT_LIMIT = "at_limit"  # a circuit falls short although the water is at its highest allowed
+    IDLE = "idle"  # every circuit is switched off, and the heat pump waits at its lowest
     HANDED_BACK = "handed_back"  # the heat pump runs on its own
 
 
@@ -67,6 +73,7 @@ class CircuitNeed:
 
     setpoint: float
     below: bool  # the circuit's water stays below its setpoint
+    running: bool = True  # False while the circuit is switched off
 
 
 @dataclass(frozen=True)
@@ -122,6 +129,7 @@ class HeatSourceRunner:
     ) -> None:
         self._config = config or HeatSourceConfig()
         self._mode = mode
+        self._suspended = False
         self._margin = self._config.margin if margin is None else margin
         self._writes = writes
         self._last_step_s: float | None = None
@@ -132,6 +140,7 @@ class HeatSourceRunner:
         self._lower_s = 0.0
         self._fire_hold = False
         self._fire_left_s: float | None = None
+        self._idle_s = 0.0
         self._last_command: HeatSourceCommand | None = None
         self._sent_s = 0.0
         self._failures = 0
@@ -146,6 +155,27 @@ class HeatSourceRunner:
     def config(self) -> HeatSourceConfig:
         """Return the settings."""
         return self._config
+
+    @property
+    def _acting(self) -> Mode:
+        """Return the mode in force. While the whole integration is switched off, nothing is
+        written and nothing is watched, as in observe mode, so the owner may change anything.
+        """
+        return Mode.OBSERVE if self._suspended else self._mode
+
+    @property
+    def suspended(self) -> bool:
+        """Return whether the whole integration is switched off."""
+        return self._suspended
+
+    def set_suspended(self, suspended: bool) -> None:
+        """Stop writing to the heat pump while the whole integration is off, keeping its own mode and margin."""
+        if suspended == self._suspended:
+            return
+        self._suspended = suspended
+        self._last_command = None
+        self._failures = 0
+        self._released = False
 
     def set_mode(self, mode: Mode) -> None:
         """Change who is in charge of the heat pump."""
@@ -194,18 +224,25 @@ class HeatSourceRunner:
         waiting = need is None and quiet_s <= config.stale_s
         short = any(circuit.below for circuit in circuits)
         low, high = self._limits(reading)
-        handed_back = self._mode is Mode.HANDBACK or need is None
+        handed_back = self._acting is Mode.HANDBACK or need is None
 
         self._update_fire(now_s, need, buffer_top, fire, handed_back)
+        if circuits and not any(circuit.running for circuit in circuits):
+            self._idle_s += step_s
+        else:
+            self._idle_s = 0.0
+        idle = self._idle_s >= config.idle_after_s
         target = None
         if not handed_back:
             assert need is not None
-            target = low if self._fire_hold else self._clamp(need + self._margin, low, high)
-            if self._mode is Mode.ACTIVE and not hot_water and not self._fire_hold:
+            target = low if self._fire_hold or idle else self._clamp(need + self._margin, low, high)
+            if self._acting is Mode.ACTIVE and not hot_water and not self._fire_hold and not idle:
                 self._learn_margin(short, target >= high - _TOLERANCE, step_s)
 
         if handed_back:
             status = HeatSourceStatus.HANDED_BACK
+        elif idle:
+            status = HeatSourceStatus.IDLE
         elif self._fire_hold:
             status = HeatSourceStatus.FIRE
         elif short and target is not None and target >= high - _TOLERANCE:
@@ -214,11 +251,11 @@ class HeatSourceRunner:
             status = HeatSourceStatus.NORMAL
 
         commands: list[HeatSourceCommand] = []
-        if self._mode is not Mode.OBSERVE and reading.hvac_mode is not None and not waiting:
+        if self._acting is not Mode.OBSERVE and reading.hvac_mode is not None and not waiting:
             self._drive(now_s, reading, target, commands)
         problems = frozenset({NOT_FOLLOWING}) if self._failures >= config.alert_after else frozenset()
         return HeatSourceStep(
-            self._mode, status, target, need, self._margin, tuple(commands), problems, self._writes
+            self._acting, status, target, need, self._margin, tuple(commands), problems, self._writes
         )
 
     def _limits(self, reading: HeatPumpReading) -> tuple[float, float]:

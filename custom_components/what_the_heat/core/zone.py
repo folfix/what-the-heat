@@ -93,6 +93,11 @@ class ZoneController:
         self._target = value
 
     @property
+    def valve(self) -> ValveConfig:
+        """Return the setpoint band with the limits the device reports."""
+        return self._valve
+
+    @property
     def integral(self) -> float:
         """Return the integral term in percent."""
         return self._pid.integral

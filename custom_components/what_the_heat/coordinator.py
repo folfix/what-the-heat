@@ -16,8 +16,10 @@ from homeassistant.components.climate import (
     ATTR_HVAC_MODES,
     ATTR_MAX_TEMP,
     ATTR_MIN_TEMP,
+    ATTR_PRESET_MODE,
     ATTR_TARGET_TEMP_STEP,
     SERVICE_SET_HVAC_MODE,
+    SERVICE_SET_PRESET_MODE,
     SERVICE_SET_TEMPERATURE,
 )
 from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
@@ -37,9 +39,15 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import PowerConverter
 
 from .const import (
+    CONF_CLOSED_PRESET,
+    CONF_CLOSED_PRESET_ENTITY,
+    CONF_OPEN_PRESET,
+    CONF_OPEN_PRESET_ENTITY,
     CONF_PHASE_OFFSET,
     CONF_TARGET,
     CONF_THERMOSTAT,
+    DEFAULT_CLOSED_PRESET,
+    DEFAULT_OPEN_PRESET,
     DEFAULT_PHASE_OFFSET,
     DEFAULT_TARGET,
     DOMAIN,
@@ -59,6 +67,7 @@ from .core.runner import (
     CommandKind,
     LearnedState,
     Mode,
+    PresetConfig,
     Problem,
     RunnerConfig,
     RunnerStep,
@@ -144,12 +153,15 @@ def _learning(learned: LearnedState, integral: float, sun_reference_w: float) ->
     }
 
 
-def read_thermostat(state: State | None) -> ThermostatReading:
+def read_thermostat(
+    state: State | None, open_preset_temperature: float | None = None, closed_preset_temperature: float | None = None
+) -> ThermostatReading:
     """Translate a climate entity's state. Everything is empty while it is unavailable."""
     if not _is_available(state):
         return ThermostatReading()
     attributes = state.attributes
     action = attributes.get(ATTR_HVAC_ACTION)
+    preset = attributes.get(ATTR_PRESET_MODE)
     return ThermostatReading(
         temperature=_number(attributes.get(ATTR_CURRENT_TEMPERATURE)),
         setpoint=_number(attributes.get(ATTR_TEMPERATURE)),
@@ -159,6 +171,9 @@ def read_thermostat(state: State | None) -> ThermostatReading:
         min_temp=_number(attributes.get(ATTR_MIN_TEMP)),
         max_temp=_number(attributes.get(ATTR_MAX_TEMP)),
         setpoint_step=_number(attributes.get(ATTR_TARGET_TEMP_STEP)),
+        preset_mode=None if preset is None else str(preset),
+        open_preset_temperature=open_preset_temperature,
+        closed_preset_temperature=closed_preset_temperature,
     )
 
 
@@ -177,6 +192,13 @@ class ZoneCoordinator(DataUpdateCoordinator[ZoneData]):
         self._global = settings
         self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}")
         self._thermostat: str = self._config[CONF_THERMOSTAT]
+        # With both preset temperature entities, presets open and close the valve.
+        self._preset_entities: dict[str, str] = {}
+        if self._config.get(CONF_OPEN_PRESET_ENTITY) and self._config.get(CONF_CLOSED_PRESET_ENTITY):
+            self._preset_entities = {
+                self._config.get(CONF_OPEN_PRESET) or DEFAULT_OPEN_PRESET: self._config[CONF_OPEN_PRESET_ENTITY],
+                self._config.get(CONF_CLOSED_PRESET) or DEFAULT_CLOSED_PRESET: self._config[CONF_CLOSED_PRESET_ENTITY],
+            }
         self.runner: ZoneRunner
         self.log: DailyLog
         self._last_step_s: float | None = None
@@ -196,6 +218,7 @@ class ZoneCoordinator(DataUpdateCoordinator[ZoneData]):
                 min_target=MIN_TARGET,
                 max_target=MAX_TARGET,
                 target_step=TARGET_STEP,
+                presets=self._presets(),
             ),
             Mode(state.get("mode", Mode.ACTIVE.value)),
             integral=state.get("integral", 0.0),
@@ -211,6 +234,12 @@ class ZoneCoordinator(DataUpdateCoordinator[ZoneData]):
         )
         self.log = DailyLog(**stored.get("log", {}))
 
+    def _presets(self) -> PresetConfig | None:
+        if not self._preset_entities:
+            return None
+        open_preset, closed_preset = self._preset_entities
+        return PresetConfig(open=open_preset, closed=closed_preset)
+
     def snapshot(self) -> dict[str, Any]:
         """Return everything worth keeping across a restart."""
         return {"runner": self.runner.snapshot(), "log": self.log.snapshot()}
@@ -219,7 +248,9 @@ class ZoneCoordinator(DataUpdateCoordinator[ZoneData]):
         now_s = dt_util.utcnow().timestamp()
         from .circuit_coordinator import circuit_of_room  # noqa: PLC0415
 
-        reading = read_thermostat(self.hass.states.get(self._thermostat))
+        temperatures = [read_number(self.hass, entity) for entity in self._preset_entities.values()] or [None, None]
+        reading = read_thermostat(self.hass.states.get(self._thermostat), *temperatures)
+        self.runner.set_suspended(not self._global.enabled)
         # A room on a circuit gets the circuit's water, the others the shared setting.
         water = self._global.water_temperature
         circuit = circuit_of_room(self.hass, self.config_entry.entry_id)
@@ -323,23 +354,31 @@ class ZoneCoordinator(DataUpdateCoordinator[ZoneData]):
             return None
 
     async def _async_execute(self, command: Command) -> None:
+        domain, entity_id = CLIMATE_DOMAIN, self._thermostat
         if command.kind is CommandKind.SET_TEMPERATURE:
             service = SERVICE_SET_TEMPERATURE
-            data = {ATTR_TEMPERATURE: command.temperature}
+            data: dict[str, Any] = {ATTR_TEMPERATURE: command.temperature}
+        elif command.kind is CommandKind.SET_PRESET:
+            service = SERVICE_SET_PRESET_MODE
+            data = {ATTR_PRESET_MODE: command.preset}
+        elif command.kind is CommandKind.SET_PRESET_TEMPERATURE:
+            entity_id = self._preset_entities[command.preset]
+            domain = entity_id.split(".", 1)[0]
+            service, data = "set_value", {"value": command.temperature}
         else:
             service = SERVICE_SET_HVAC_MODE
             data = {ATTR_HVAC_MODE: "heat"}
-        LOGGER.info("%s: %s %s", self._thermostat, service, data)
+        LOGGER.info("%s: %s %s", entity_id, service, data)
         try:
             await self.hass.services.async_call(
-                CLIMATE_DOMAIN,
+                domain,
                 service,
-                {ATTR_ENTITY_ID: self._thermostat, **data},
+                {ATTR_ENTITY_ID: entity_id, **data},
                 blocking=True,
             )
         except (HomeAssistantError, ValueError, vol.Invalid) as err:
             # The watchdog sees that the thermostat did not change, and sends it again.
-            LOGGER.warning("Command to %s failed: %s", self._thermostat, err)
+            LOGGER.warning("Command to %s failed: %s", entity_id, err)
 
     def _update_notification(self, problems: frozenset[Problem]) -> None:
         if problems == self._notified:
@@ -385,7 +424,7 @@ class ZoneCoordinator(DataUpdateCoordinator[ZoneData]):
 
     async def async_release(self) -> None:
         """Stop controlling the thermostat, leaving it with the plain target."""
-        if self.runner.mode is Mode.ACTIVE:
+        if self.runner.mode is Mode.ACTIVE and not self.runner.suspended:
             await self._async_execute(Command(CommandKind.SET_TEMPERATURE, self.runner.target))
         await self._store.async_save(self.snapshot())
         persistent_notification.async_dismiss(self.hass, f"{DOMAIN}_{self.config_entry.entry_id}")

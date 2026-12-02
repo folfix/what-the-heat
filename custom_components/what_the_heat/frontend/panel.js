@@ -24,6 +24,7 @@
     normal: ["", "Normal"],
     below_setpoint: ["warn", "Water below setpoint"],
     no_readings: ["warn", "No readings"],
+    switched_off: ["", "Switched off, no room heating"],
   };
   const SOURCE_MODE_NOTES = {
     observe: "Observe mode: calculating only. Nothing is written to the heat pump.",
@@ -33,6 +34,7 @@
     normal: ["heating", "Following the circuits"],
     fire: ["fire", "Fire covers the need"],
     at_limit: ["warn", "At the highest water temperature"],
+    idle: ["", "All circuits off, waiting at its lowest"],
     handed_back: ["", "On its own curve"],
   };
   const WATER_MIN = 20;
@@ -104,6 +106,11 @@
     .circuit { margin-bottom: 24px; }
     .circuit-head { display: flex; flex-direction: column; gap: 12px; padding: 16px; margin-bottom: 12px; border-left: 4px solid var(--primary-color, #03a9f4); }
     .circuit-head.problem { border-color: var(--error-color, #db4437); }
+    .control { display: flex; align-items: center; gap: 8px; }
+    .control button { min-height: 40px; padding: 4px 16px; font-size: 14px; }
+    .off-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 12px 16px; margin-bottom: 16px; border-color: var(--error-color, #db4437); }
+    .off-banner b { color: var(--error-color, #db4437); }
+    .off-banner button { min-height: 40px; padding: 4px 16px; font-size: 14px; }
     .group-title { margin: 0 0 12px; font-size: 14px; font-weight: 500; color: var(--secondary-text-color, #666); }
     .temps { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
     .current { font-size: 40px; font-weight: 300; line-height: 1; font-variant-numeric: tabular-nums; }
@@ -230,9 +237,10 @@
       const menu = customElements.get("ha-menu-button") ? "<ha-menu-button></ha-menu-button>" : "";
       const rooms = devices.filter((device) => device.entities.zone);
       const circuits = devices.filter((device) => device.entities.circuit_mode);
+      const shared = devices.find((device) => device.entities.control);
       const source = devices.find((device) => device.entities.heat_source_mode || device.entities.fire);
       const body = rooms.length || circuits.length
-        ? this._summary(rooms, circuits) + (source ? this._source(source) : "") + this._groups(rooms, circuits) + this._report()
+        ? this._offBanner(shared) + this._summary(rooms, circuits, shared) + (source ? this._source(source) : "") + this._groups(rooms, circuits) + this._report()
         : this._empty();
       this.shadowRoot.innerHTML = `
         <style>${STYLE}</style>
@@ -383,7 +391,22 @@
         </section>`;
     }
 
-    _summary(rooms, circuits) {
+    _controlOn(shared) {
+      const state = shared ? this._state(shared, "control") : undefined;
+      return !state || state.state !== "off";
+    }
+
+    // While control is off, nothing is written or watched, and the page says so first.
+    _offBanner(shared) {
+      if (this._controlOn(shared)) return "";
+      return `
+        <div class="card off-banner" role="alert">
+          <div><b>What the Heat is switched off.</b><br><span class="note">Nothing is controlled or watched: the thermostats, the circuits and the heat pump are yours to change.</span></div>
+          <button data-action="control" data-on="1">Switch on</button>
+        </div>`;
+    }
+
+    _summary(rooms, circuits, shared) {
       const count = (test) => rooms.filter(test).length;
       const heating = count((room) => (this._state(room, "zone") || { attributes: {} }).attributes.hvac_action === "heating");
       const active = count((room) => (this._state(room, "mode") || {}).state === "active");
@@ -404,7 +427,10 @@
         </div>`
         : "";
       const circuitCount = circuits.length ? item(circuits.length, "Circuits") : "";
-      return `<div class="card summary">${item(rooms.length, "Rooms")}${circuitCount}${item(heating, "Heating now")}${item(active, "Controlled")}${item(problems, "Problems", problems > 0)}${control}</div>`;
+      const lever = shared && this._controlOn(shared)
+        ? `<div class="control"><button data-action="control" data-on="0" aria-label="Switch What the Heat off and hand everything back">Switch off</button></div>`
+        : "";
+      return `<div class="card summary">${item(rooms.length, "Rooms")}${circuitCount}${item(heating, "Heating now")}${item(active, "Controlled")}${item(problems, "Problems", problems > 0)}${control}${lever}</div>`;
     }
 
     _room(room) {
@@ -522,12 +548,26 @@
         this._downloadReport();
         return;
       }
+      if (button.dataset.action === "control") {
+        this._switchControl(button.dataset.on === "1");
+        return;
+      }
       if (button.dataset.action === "water") {
         this._changeWater(Number(button.dataset.delta));
         return;
       }
       const room = this._rooms().find((item) => item.id === button.dataset.room);
       if (room) this._changeTarget(room, Number(button.dataset.delta));
+    }
+
+    _switchControl(on) {
+      const shared = this._devices().find((device) => device.entities.control);
+      if (!shared) return;
+      const question = on
+        ? "Switch What the Heat on? It takes over the thermostats, the circuits and the heat pump again."
+        : "Switch What the Heat off? The thermostats get their targets, the circuits are switched on and the heat pump goes back to auto. After that nothing is controlled until you switch it on again.";
+      if (!window.confirm(question)) return;
+      this._hass.callService("switch", on ? "turn_on" : "turn_off", { entity_id: shared.entities.control });
     }
 
     _changeWater(delta) {
