@@ -33,7 +33,7 @@ from .const import (
     is_room_entry,
     is_settings_entry,
 )
-from .coordinator import merged_config
+from .coordinator import is_climate, merged_config
 from .settings import async_get_settings
 
 REPORT_URL = f"/api/{DOMAIN}/report"
@@ -77,6 +77,8 @@ OWN_ATTRIBUTES = {
     "fire": ("jacket_temperature", "pump"),
 }
 HEAT_PUMP_ATTRIBUTES = ("temperature", "current_temperature")
+# A thermostat entity standing for a circuit: its target is the valve's setpoint, its state the switch.
+CIRCUIT_THERMOSTAT_ATTRIBUTES = ("temperature", "current_temperature", "hvac_action")
 _REGISTERED = f"{DOMAIN}_report_registered"
 
 
@@ -155,7 +157,7 @@ async def async_build_report(hass: HomeAssistant, days: int = DEFAULT_DAYS) -> d
             config = merged_config(entry)
             for key in CIRCUIT_ENTITY_KEYS:
                 if config.get(key):
-                    attributes[config[key]] = ()
+                    attributes[config[key]] = CIRCUIT_THERMOSTAT_ATTRIBUTES if is_climate(config[key]) else ()
             circuits.append(
                 {
                     "title": entry.title,

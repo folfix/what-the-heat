@@ -7,7 +7,9 @@
     },
     "error": {
       "own_entity": "Select the real thermostat, not an entity created by this integration.",
-      "min_above_max": "The lowest setpoint is above the highest."
+      "min_above_max": "The lowest setpoint is above the highest.",
+      "no_target_temperature": "This thermostat has no target temperature to set.",
+      "no_heat_and_off": "This thermostat cannot be switched between heat and off."
     },
     "step": {
       "settings": {
@@ -70,11 +72,11 @@
         },
         "data_description": {
           "supply_entity": "The water going into the floors of this circuit. The rooms on it get this water temperature.",
-          "setpoint_entity": "The number entity that sets the mixing valve. Without it the circuit only measures.",
+          "setpoint_entity": "The number entity that sets the mixing valve, or a thermostat entity whose target temperature does. Without it the circuit only measures.",
           "min_setpoint": "The circuit never asks for cooler water.",
           "max_setpoint": "The circuit never asks for warmer water. The highest water temperature in the shared settings applies as well.",
           "rooms": "A room chosen here leaves any other circuit. Rooms on no circuit use the water temperature set on the What the Heat page.",
-          "switch_entity": "Switches the circuit, with its pump, off while no room on it heats, and on as soon as one does. Without it the circuit always runs."
+          "switch_entity": "Switches the circuit, with its pump, off while no room on it heats, and on as soon as one does. A switch, or a thermostat entity switched between heat and off, which may be the same as the setpoint. Without it the circuit always runs."
         }
       },
       "presets": {
@@ -152,16 +154,18 @@
         },
         "data_description": {
           "supply_entity": "The water going into the floors of this circuit. The rooms on it get this water temperature.",
-          "setpoint_entity": "The number entity that sets the mixing valve. Without it the circuit only measures.",
+          "setpoint_entity": "The number entity that sets the mixing valve, or a thermostat entity whose target temperature does. Without it the circuit only measures.",
           "min_setpoint": "The circuit never asks for cooler water.",
           "max_setpoint": "The circuit never asks for warmer water. The highest water temperature in the shared settings applies as well.",
           "rooms": "A room chosen here leaves any other circuit. Rooms on no circuit use the water temperature set on the What the Heat page.",
-          "switch_entity": "Switches the circuit, with its pump, off while no room on it heats, and on as soon as one does. Without it the circuit always runs."
+          "switch_entity": "Switches the circuit, with its pump, off while no room on it heats, and on as soon as one does. A switch, or a thermostat entity switched between heat and off, which may be the same as the setpoint. Without it the circuit always runs."
         }
       }
     },
     "error": {
-      "min_above_max": "The lowest setpoint is above the highest."
+      "min_above_max": "The lowest setpoint is above the highest.",
+      "no_target_temperature": "This thermostat has no target temperature to set.",
+      "no_heat_and_off": "This thermostat cannot be switched between heat and off."
     }
   },
   "services": {

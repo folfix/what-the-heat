@@ -27,6 +27,6 @@ A Home Assistant custom integration for water-based underfloor heating. Requirem
 - The control core has no Home Assistant imports and no third-party dependencies, so that it runs in the simulator and in unit tests. Decisions belong in the core, and the Home Assistant layer stays thin.
 - A new room or circuit starts in active mode, and so does the heat source. Observe mode never writes to a device.
 - The shared sensors, the heat pump, the buffer, the fireplace and the highest water temperature live in the Shared settings entry and change only through Configure. Each circuit is its own entry and lists its rooms. The global water temperature may change over time, so it is set on the sidebar page.
-- Thermostats are controlled through setpoints only. Do not rely on `hvac_mode: off`.
+- Room thermostats are controlled through setpoints only. Do not rely on `hvac_mode: off` for them. A circuit's own thermostat entity, chosen as its switch, is the one exception.
 - Nothing critical may depend on a cloud service: AccuWeather, the eModul cloud of the mixing valves or SmartThings for the heat pump. Every value written must be safe to stay if the service stops, and without readings the integration falls back to what it knows locally.
 - Simulation results compare options. Do not present them as predictions for the real house.

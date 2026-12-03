@@ -2,6 +2,13 @@
 
 Each version is also a GitHub release with the same notes, which Home Assistant shows when it offers the update.
 
+## 0.16.0
+
+- **A circuit can be one thermostat entity.** Choose a thermostat (`climate`) entity as a circuit's **Mixing valve setpoint**, its **Circuit switch**, or both. Its target temperature is the valve's setpoint, kept within the thermostat's own lowest and highest temperature, and its heat and off modes switch the circuit. The TECH i-3 gateway now shows each mixing valve this way, so the separate setpoint number and circuit switch are no longer needed. Change them with **Configure** on each circuit.
+- The form refuses a thermostat without a target temperature for the setpoint, and one that cannot switch between heat and off for the switch.
+- The full report holds such a thermostat's target, reading and action.
+- Room thermostats are still controlled through setpoints only; their off mode is never used.
+
 ## 0.15.4
 
 - A command that a device's integration fails with an error of its own no longer stops a circuit, a room or the heat source. Before, only Home Assistant's own errors were caught. When the TECH cloud could not reach the controller, switching a circuit on or off failed the circuit's whole step, so its entities became unavailable for a minute. Every failed command is now logged as a warning with the error's name, and is sent again on a later step, as before.

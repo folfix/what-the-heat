@@ -1,4 +1,8 @@
-"""Connects a circuit runner to Home Assistant: the mixing valve's sensor and setpoint, and its rooms."""
+"""Connects a circuit runner to Home Assistant: the mixing valve's sensor and setpoint, and its rooms.
+
+The setpoint is a number entity or a thermostat's target temperature, and the switch a switch
+or a thermostat's heat and off modes, so that one thermostat entity can stand for the circuit.
+"""
 
 from __future__ import annotations
 
@@ -8,8 +12,17 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.components import persistent_notification
+from homeassistant.components.climate import (
+    ATTR_HVAC_MODE,
+    ATTR_MAX_TEMP,
+    ATTR_MIN_TEMP,
+    SERVICE_SET_HVAC_MODE,
+    SERVICE_SET_TEMPERATURE,
+    HVACMode,
+)
+from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import SERVICE_TURN_OFF, SERVICE_TURN_ON, STATE_ON
+from homeassistant.const import ATTR_TEMPERATURE, SERVICE_TURN_OFF, SERVICE_TURN_ON, STATE_ON
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.storage import Store
@@ -32,7 +45,7 @@ from .const import (
     is_circuit_entry,
     is_room_entry,
 )
-from .coordinator import async_send_command, available_state, merged_config, read_number
+from .coordinator import async_send_command, available_state, is_climate, merged_config, read_number
 from .core.circuit import NOT_FOLLOWING, CircuitConfig, CircuitRunner, CircuitStep, RoomDemand
 from .core.runner import Mode
 from .core.zone import ZoneStatus
@@ -150,7 +163,25 @@ class CircuitCoordinator(DataUpdateCoordinator[CircuitData]):
 
     def _switch_on(self) -> bool | None:
         state = available_state(self.hass, self._switch_entity)
-        return None if state is None else state.state == STATE_ON
+        if state is None:
+            return None
+        if is_climate(self._switch_entity):
+            return state.state != HVACMode.OFF
+        return state.state == STATE_ON
+
+    def _valve(self) -> tuple[float | None, float | None, float | None]:
+        """Return the mixing valve's setpoint and the lowest and highest it takes, each None while unknown."""
+        state = available_state(self.hass, self._setpoint_entity)
+        if state is None:
+            return None, None, None
+        attributes = state.attributes
+        if is_climate(self._setpoint_entity):
+            return (
+                _float(attributes.get(ATTR_TEMPERATURE)),
+                _float(attributes.get(ATTR_MIN_TEMP)),
+                _float(attributes.get(ATTR_MAX_TEMP)),
+            )
+        return read_number(self.hass, self._setpoint_entity), _float(attributes.get("min")), _float(attributes.get("max"))
 
     def _room_devices(self) -> tuple[str, ...]:
         registry = dr.async_get(self.hass)
@@ -162,17 +193,15 @@ class CircuitCoordinator(DataUpdateCoordinator[CircuitData]):
         now_s = dt_util.utcnow().timestamp()
         supply = read_number(self.hass, self._supply_entity)
         self.runner.set_suspended(not self._settings.enabled)
-        setpoint_state = available_state(self.hass, self._setpoint_entity)
-        actual = read_number(self.hass, self._setpoint_entity)
-        attributes = setpoint_state.attributes if setpoint_state is not None else {}
+        actual, device_min, device_max = self._valve()
         step = self.runner.step(
             now_s,
             self._demands(),
             supply,
             actual,
-            device_min=_float(attributes.get("min")),
+            device_min=device_min,
             # The highest water temperature of the shared settings applies at once when it changes.
-            device_max=min(self._settings.max_water, _float(attributes.get("max")) or MAX_WATER_TEMPERATURE),
+            device_max=min(self._settings.max_water, device_max or MAX_WATER_TEMPERATURE),
             heating=self._heating(),
             switch_on=self._switch_on(),
         )
@@ -207,14 +236,21 @@ class CircuitCoordinator(DataUpdateCoordinator[CircuitData]):
         entity_id = self._setpoint_entity
         assert entity_id is not None
         # If the command fails, the next steps see that the valve did not change, and send it again.
-        await async_send_command(self.hass, entity_id.split(".", 1)[0], "set_value", entity_id, {"value": value})
+        if is_climate(entity_id):
+            await async_send_command(self.hass, CLIMATE_DOMAIN, SERVICE_SET_TEMPERATURE, entity_id, {ATTR_TEMPERATURE: value})
+        else:
+            await async_send_command(self.hass, entity_id.split(".", 1)[0], "set_value", entity_id, {"value": value})
 
     async def _async_switch(self, on: bool) -> None:
         entity_id = self._switch_entity
         assert entity_id is not None
-        service = SERVICE_TURN_ON if on else SERVICE_TURN_OFF
         # If the command fails, the next steps see that the switch did not change, and send it again.
-        await async_send_command(self.hass, entity_id.split(".", 1)[0], service, entity_id)
+        if is_climate(entity_id):
+            mode = HVACMode.HEAT if on else HVACMode.OFF
+            await async_send_command(self.hass, CLIMATE_DOMAIN, SERVICE_SET_HVAC_MODE, entity_id, {ATTR_HVAC_MODE: mode})
+        else:
+            service = SERVICE_TURN_ON if on else SERVICE_TURN_OFF
+            await async_send_command(self.hass, entity_id.split(".", 1)[0], service, entity_id)
 
     def _update_notification(self, not_following: bool) -> None:
         if not_following == self._notified:

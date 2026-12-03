@@ -6,10 +6,11 @@ from typing import Any
 
 import voluptuous as vol
 from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
+from homeassistant.components.climate import ATTR_HVAC_MODES, ClimateEntityFeature, HVACMode
 from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
-from homeassistant.const import CONF_NAME, UnitOfTemperature, UnitOfTime
+from homeassistant.const import ATTR_SUPPORTED_FEATURES, CONF_NAME, UnitOfTemperature, UnitOfTime
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.selector import (
@@ -67,7 +68,7 @@ from .const import (
     is_room_entry,
     is_settings_entry,
 )
-from .coordinator import merged_config
+from .coordinator import available_state, is_climate, merged_config
 
 
 def _water() -> NumberSelector:
@@ -166,18 +167,33 @@ def _circuit_fields(hass: HomeAssistant) -> dict[Any, Any]:
     ]
     return {
         vol.Required(CONF_SUPPLY_ENTITY): _TEMPERATURE_SENSOR,
-        vol.Optional(CONF_SETPOINT_ENTITY): EntitySelector(EntitySelectorConfig(domain=["number", "input_number"])),
-        vol.Optional(CONF_SWITCH_ENTITY): EntitySelector(EntitySelectorConfig(domain=["switch", "input_boolean"])),
+        vol.Optional(CONF_SETPOINT_ENTITY): EntitySelector(
+            EntitySelectorConfig(domain=["number", "input_number", CLIMATE_DOMAIN])
+        ),
+        vol.Optional(CONF_SWITCH_ENTITY): EntitySelector(EntitySelectorConfig(domain=["switch", "input_boolean", CLIMATE_DOMAIN])),
         vol.Required(CONF_MIN_SETPOINT, default=DEFAULT_MIN_SETPOINT): _water(),
         vol.Required(CONF_MAX_SETPOINT, default=MAX_WATER_TEMPERATURE): _water(),
         vol.Optional(CONF_ROOMS, default=[]): SelectSelector(SelectSelectorConfig(options=rooms, multiple=True)),
     }
 
 
-def _circuit_errors(user_input: dict[str, Any]) -> dict[str, str]:
+def _circuit_errors(hass: HomeAssistant, user_input: dict[str, Any]) -> dict[str, str]:
+    """Check the limits, and that a thermostat chosen for the valve or the switch can do the job.
+
+    A thermostat that is not available now cannot be checked, and is taken as it is.
+    """
+    errors: dict[str, str] = {}
     if user_input[CONF_MIN_SETPOINT] > user_input[CONF_MAX_SETPOINT]:
-        return {CONF_MIN_SETPOINT: "min_above_max"}
-    return {}
+        errors[CONF_MIN_SETPOINT] = "min_above_max"
+    setpoint = user_input.get(CONF_SETPOINT_ENTITY)
+    state = available_state(hass, setpoint) if is_climate(setpoint) else None
+    if state is not None and not state.attributes.get(ATTR_SUPPORTED_FEATURES, 0) & ClimateEntityFeature.TARGET_TEMPERATURE:
+        errors[CONF_SETPOINT_ENTITY] = "no_target_temperature"
+    switch = user_input.get(CONF_SWITCH_ENTITY)
+    state = available_state(hass, switch) if is_climate(switch) else None
+    if state is not None and not {HVACMode.HEAT, HVACMode.OFF} <= set(state.attributes.get(ATTR_HVAC_MODES) or []):
+        errors[CONF_SWITCH_ENTITY] = "no_heat_and_off"
+    return errors
 
 
 def _move_rooms(hass: HomeAssistant, rooms: list[str], keep: str | None) -> None:
@@ -239,7 +255,7 @@ class WhatTheHeatConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_circuit(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Ask for the circuit's mixing valve and its rooms."""
         schema = vol.Schema({vol.Required(CONF_NAME): TextSelector(), **_circuit_fields(self.hass)})
-        errors = {} if user_input is None else _circuit_errors(user_input)
+        errors = {} if user_input is None else _circuit_errors(self.hass, user_input)
         if user_input is None or errors:
             return self.async_show_form(
                 step_id="circuit",
@@ -299,7 +315,7 @@ class CircuitOptionsFlow(OptionsFlow):
     async def async_step_circuit(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Ask for the settings. A room chosen here leaves any other circuit."""
         schema = vol.Schema(_circuit_fields(self.hass))
-        errors = {} if user_input is None else _circuit_errors(user_input)
+        errors = {} if user_input is None else _circuit_errors(self.hass, user_input)
         if user_input is not None and not errors:
             _move_rooms(self.hass, user_input.get(CONF_ROOMS) or [], self.config_entry.entry_id)
             return self.async_create_entry(data=user_input)

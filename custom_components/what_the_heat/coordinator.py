@@ -139,6 +139,11 @@ def read_number(hass: HomeAssistant, entity_id: str | None) -> float | None:
     return None if state is None else _number(state.state)
 
 
+def is_climate(entity_id: str | None) -> bool:
+    """Return whether an entity is a thermostat."""
+    return entity_id is not None and entity_id.split(".", 1)[0] == CLIMATE_DOMAIN
+
+
 async def async_send_command(
     hass: HomeAssistant, domain: str, service: str, entity_id: str, data: dict[str, Any] | None = None
 ) -> None:

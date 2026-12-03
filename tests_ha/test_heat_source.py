@@ -19,6 +19,7 @@ from custom_components.what_the_heat.const import (
     CONF_ROOMS,
     CONF_SETPOINT_ENTITY,
     CONF_SUPPLY_ENTITY,
+    CONF_SWITCH_ENTITY,
     DOMAIN,
     KIND_CIRCUIT,
 )
@@ -365,6 +366,93 @@ async def test_a_valve_whose_integration_fails_does_not_stop_the_circuit(hass: H
     assert circuit.runtime_data.last_update_success
     assert hass.states.get(CIRCUIT_MODE).state == "active"
     assert f"Command to {VALVE} failed: CloudError: cloud timeout" in caplog.text
+
+
+CIRCUIT_THERMOSTAT = "climate.basement_circuit"
+BOTH = {CONF_SETPOINT_ENTITY: CIRCUIT_THERMOSTAT, CONF_SWITCH_ENTITY: CIRCUIT_THERMOSTAT}
+
+
+def set_circuit_thermostat(
+    hass: HomeAssistant,
+    mode: str = "heat",
+    setpoint: float = 32.0,
+    lowest: float = 20.0,
+    modes: tuple[str, ...] = ("off", "heat"),
+    features: int = 385,
+) -> None:
+    """A circuit shown as one thermostat, as the TECH gateway does: target and heat/off."""
+    hass.states.async_set(
+        CIRCUIT_THERMOSTAT,
+        mode,
+        {
+            "hvac_modes": list(modes),
+            "min_temp": lowest,
+            "max_temp": 45,
+            "target_temp_step": 1,
+            "temperature": setpoint,
+            "current_temperature": 31.5,
+            "supported_features": features,
+        },
+    )
+    hass.states.async_set(SUPPLY, "31.5", {"unit_of_measurement": "°C", "device_class": "temperature"})
+
+
+async def test_the_form_takes_a_thermostat_that_can_stand_for_the_circuit(hass: HomeAssistant, climate_calls) -> None:
+    set_circuit_thermostat(hass, modes=("heat",), features=0)
+    await add_settings(hass)
+    result = await start_flow(hass, "circuit")
+    form = {"name": "Basement", CONF_SUPPLY_ENTITY: SUPPLY, CONF_MIN_SETPOINT: 25, CONF_MAX_SETPOINT: 36, **BOTH}
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], form)
+    assert result["errors"] == {CONF_SETPOINT_ENTITY: "no_target_temperature", CONF_SWITCH_ENTITY: "no_heat_and_off"}
+    set_circuit_thermostat(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], form)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].options[CONF_SWITCH_ENTITY] == CIRCUIT_THERMOSTAT
+
+
+async def test_a_thermostat_sets_the_valve_and_switches_the_circuit(hass: HomeAssistant, climate_calls) -> None:
+    def sent(kind: str) -> list[dict]:
+        return [call.data for call in climate_calls[kind] if call.data["entity_id"] == CIRCUIT_THERMOSTAT]
+
+    set_thermostat(hass, temperature=22.0, setpoint=18.0, action="idle")
+    set_circuit_thermostat(hass, setpoint=40.0)
+    await add_settings(hass, **{CONF_MAX_WATER: 36})
+    room = await add_room(hass, **{"target": 21.0})
+    circuit = await add_circuit(hass, [room.entry_id], **BOTH)
+    await tick(hass, room)
+    await tick(hass, circuit)
+    assert sent("temperature")[-1] == {"entity_id": CIRCUIT_THERMOSTAT, "temperature": 36.0}
+    assert sent("mode")[-1] == {"entity_id": CIRCUIT_THERMOSTAT, "hvac_mode": "off"}
+    set_circuit_thermostat(hass, "off", setpoint=36.0)
+    await tick(hass, circuit)
+    assert hass.states.get("sensor.basement_status").state == "switched_off"
+    assert hass.states.get(CIRCUIT_SETPOINT).attributes["valve_setpoint"] == 36.0
+    set_thermostat(hass, temperature=19.0, setpoint=24.0, action="heating")
+    await tick(hass, room)
+    await tick(hass, circuit)
+    assert sent("mode")[-1] == {"entity_id": CIRCUIT_THERMOSTAT, "hvac_mode": "heat"}
+
+
+async def test_a_circuit_thermostat_keeps_to_its_own_lowest(hass: HomeAssistant, climate_calls) -> None:
+    set_circuit_thermostat(hass, setpoint=26.0, lowest=28.0)
+    await add_settings(hass)
+    await add_circuit(hass, [], **{CONF_SETPOINT_ENTITY: CIRCUIT_THERMOSTAT})
+    assert climate_calls["temperature"][-1].data == {"entity_id": CIRCUIT_THERMOSTAT, "temperature": 28.0}
+    assert climate_calls["mode"] == []
+    report = await async_build_report(hass)
+    columns = report["report"]["history_columns"]
+    assert columns[CIRCUIT_THERMOSTAT] == ["time", "state", "temperature", "current_temperature", "hvac_action"]
+
+
+async def test_unloading_puts_a_circuit_thermostat_back_to_heat(hass: HomeAssistant, climate_calls) -> None:
+    set_circuit_thermostat(hass, "off")
+    await add_settings(hass)
+    circuit = await add_circuit(hass, [], **BOTH)
+    count = len(climate_calls["mode"])
+    assert await hass.config_entries.async_unload(circuit.entry_id)
+    await hass.async_block_till_done()
+    assert len(climate_calls["mode"]) == count + 1
+    assert climate_calls["mode"][-1].data == {"entity_id": CIRCUIT_THERMOSTAT, "hvac_mode": "heat"}
 
 
 async def test_a_heat_pump_whose_integration_fails_does_not_stop_the_heat_source(hass: HomeAssistant, caplog) -> None:
