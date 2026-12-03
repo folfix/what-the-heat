@@ -7,12 +7,10 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
-import voluptuous as vol
 from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, SERVICE_TURN_OFF, SERVICE_TURN_ON, STATE_ON
+from homeassistant.const import SERVICE_TURN_OFF, SERVICE_TURN_ON, STATE_ON
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
@@ -34,7 +32,7 @@ from .const import (
     is_circuit_entry,
     is_room_entry,
 )
-from .coordinator import available_state, merged_config, read_number
+from .coordinator import async_send_command, available_state, merged_config, read_number
 from .core.circuit import NOT_FOLLOWING, CircuitConfig, CircuitRunner, CircuitStep, RoomDemand
 from .core.runner import Mode
 from .core.zone import ZoneStatus
@@ -208,25 +206,15 @@ class CircuitCoordinator(DataUpdateCoordinator[CircuitData]):
     async def _async_write(self, value: float) -> None:
         entity_id = self._setpoint_entity
         assert entity_id is not None
-        domain = entity_id.split(".", 1)[0]
-        LOGGER.info("%s: set_value %s", entity_id, value)
-        try:
-            await self.hass.services.async_call(domain, "set_value", {ATTR_ENTITY_ID: entity_id, "value": value}, blocking=True)
-        except (HomeAssistantError, ValueError, vol.Invalid) as err:
-            # The next steps see that the valve did not change, and send it again.
-            LOGGER.warning("Command to %s failed: %s", entity_id, err)
+        # If the command fails, the next steps see that the valve did not change, and send it again.
+        await async_send_command(self.hass, entity_id.split(".", 1)[0], "set_value", entity_id, {"value": value})
 
     async def _async_switch(self, on: bool) -> None:
         entity_id = self._switch_entity
         assert entity_id is not None
         service = SERVICE_TURN_ON if on else SERVICE_TURN_OFF
-        LOGGER.info("%s: %s", entity_id, service)
-        try:
-            await self.hass.services.async_call(
-                entity_id.split(".", 1)[0], service, {ATTR_ENTITY_ID: entity_id}, blocking=True
-            )
-        except (HomeAssistantError, ValueError, vol.Invalid) as err:
-            LOGGER.warning("Command to %s failed: %s", entity_id, err)
+        # If the command fails, the next steps see that the switch did not change, and send it again.
+        await async_send_command(self.hass, entity_id.split(".", 1)[0], service, entity_id)
 
     def _update_notification(self, not_following: bool) -> None:
         if not_following == self._notified:

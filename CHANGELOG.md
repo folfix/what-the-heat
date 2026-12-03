@@ -2,6 +2,10 @@
 
 Each version is also a GitHub release with the same notes, which Home Assistant shows when it offers the update.
 
+## 0.15.4
+
+- A command that a device's integration fails with an error of its own no longer stops a circuit, a room or the heat source. Before, only Home Assistant's own errors were caught. When the TECH cloud could not reach the controller, switching a circuit on or off failed the circuit's whole step, so its entities became unavailable for a minute. Every failed command is now logged as a warning with the error's name, and is sent again on a later step, as before.
+
 ## 0.15.3
 
 - With presets, a thermostat in custom mode always holds what someone set, and its setpoint becomes the room's target once it has not changed for 2 minutes. The integration no longer first waits to see its own command taken. This also takes over a setpoint set while What the Heat was switched off or Home Assistant was stopped.

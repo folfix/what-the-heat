@@ -69,7 +69,7 @@ The guiding principle **[REQUIREMENT]**: it is better to use a low water tempera
 | Thermostats | Meross MTS200, one per room, Wi-Fi, local control through the Meross LAN custom integration | See section 3.1. **[TODO]** room list, `climate` entities, targets. |
 | Valve actuators | Driven directly by the thermostat relay | Wax actuators that tolerate frequent movement and take 2 to 3 minutes to move, according to the owner. Not measured. |
 | Heat pump | Samsung EHS Mono, 12 kW, through SmartThings | Controlled through its climate entity: heat mode with a water temperature, or its own auto mode. See section 3.2. |
-| Buffer and mixing valves | About 200 L buffer with sensors at the top and the bottom, and a TECH i-3 controller with one three-way mixing valve per floor (basement, ground floor, first floor), each with a supply sensor and a setpoint, through the eModul cloud | Each floor is a circuit (6.6). The setpoints were 32 °C on 2026-12-02. |
+| Buffer and mixing valves | About 200 L buffer with sensors at the top and the bottom, and a TECH i-3 controller with one three-way mixing valve per floor (basement, ground floor, first floor), each with a supply sensor and a setpoint. Read and set locally through an ESPHome gateway on the controller's RS line since 2026-12-03, through the eModul cloud before. | Each floor is a circuit (6.6). The setpoints were 32 °C on 2026-12-02. |
 | Fireplace | A water jacket that feeds the buffer through its own pump, switched by the TECH controller | The jacket temperature and the pump show whether it burns (6.5). It heats the room it stands in directly. |
 | Manifold pump | Unknown | **[TODO]** behaviour when all loops are closed (bypass, relief valve, pump stop). |
 | Floors | No floor sensors | The temperature set on the mixing valves is what protects the floor. |
@@ -585,6 +585,7 @@ All based on what can be measured: air temperature and valve state.
 | Simulation does not reflect the house | Observation mode, reference room, gradual rollout |
 | The circuits and the rooms fight each other | The circuit moves by 1 K at most hourly, and only on sustained demand. Simulated in 8.11. Each circuit has an observe mode. |
 | A cloud service keeps a bad value: eModul or SmartThings | Every value written stays within the limits and under the highest allowed water temperature. The rooms use measured water, so a valve that did not move does not mislead them. |
+| A device's integration fails a command, or raises an error of its own | Every failure is logged as a warning, whatever the integration raises, and the step goes on, so its entities stay available. The next steps see that the device did not change and send the command again. |
 | The heat pump stays in heat mode after Home Assistant fails | Its last water temperature is within the limits. It goes back to auto on every orderly stop. |
 | The fire hold makes the compressor start and stop | It takes over only with the buffer 1 K above the need, gives back below the need, and waits an hour before taking over again. Not yet measured. |
 | The water jacket overheats with a warm buffer | The heat source never raises the buffer while the fire burns: it only lowers the heat pump's target. |

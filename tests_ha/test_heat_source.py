@@ -25,7 +25,16 @@ from custom_components.what_the_heat.const import (
 from custom_components.what_the_heat.coordinator import merged_config
 from custom_components.what_the_heat.report import async_build_report
 
-from test_integration import THERMOSTAT, add_room, add_settings, set_thermostat, start_flow, tick
+from test_integration import (
+    THERMOSTAT,
+    CloudError,
+    add_room,
+    add_settings,
+    failing_service,
+    set_thermostat,
+    start_flow,
+    tick,
+)
 
 SUPPLY = "sensor.basement_supply"
 VALVE = "number.basement_setpoint"
@@ -328,6 +337,47 @@ async def test_unloading_a_circuit_leaves_it_switched_on(hass: HomeAssistant, sw
     assert await hass.config_entries.async_unload(circuit.entry_id)
     await hass.async_block_till_done()
     assert len(switch_calls["on"]) == count + 1
+
+
+async def test_a_switch_whose_integration_fails_does_not_stop_the_circuit(hass: HomeAssistant, caplog) -> None:
+    assert await async_setup_component(hass, "switch", {})
+    failing_service(hass, "switch", "turn_off", CloudError("no connection to the controller"))
+    set_thermostat(hass, temperature=22.0, setpoint=18.0, action="idle")
+    set_valve(hass)
+    hass.states.async_set(SWITCH, "on")
+    await add_settings(hass)
+    room = await add_room(hass, **{"target": 21.0})
+    circuit = await add_circuit(hass, [room.entry_id], **{"switch_entity": SWITCH})
+    await tick(hass, room)
+    await tick(hass, circuit)
+    assert circuit.runtime_data.last_update_success
+    assert hass.states.get("sensor.basement_status").state != "unavailable"
+    assert "Command to switch.basement_circuit failed: CloudError: no connection to the controller" in caplog.text
+
+
+async def test_a_valve_whose_integration_fails_does_not_stop_the_circuit(hass: HomeAssistant, caplog) -> None:
+    assert await async_setup_component(hass, "number", {})
+    failing_service(hass, "number", "set_value", CloudError("cloud timeout"))
+    set_valve(hass, setpoint=40.0)
+    await add_settings(hass, **{CONF_MAX_WATER: 36})
+    circuit = await add_circuit(hass, [])
+    await tick(hass, circuit)
+    assert circuit.runtime_data.last_update_success
+    assert hass.states.get(CIRCUIT_MODE).state == "active"
+    assert f"Command to {VALVE} failed: CloudError: cloud timeout" in caplog.text
+
+
+async def test_a_heat_pump_whose_integration_fails_does_not_stop_the_heat_source(hass: HomeAssistant, caplog) -> None:
+    assert await async_setup_component(hass, "climate", {})
+    failing_service(hass, "climate", "set_hvac_mode", CloudError("cloud timeout"))
+    set_valve(hass)
+    set_heat_pump(hass, "auto")
+    settings = await add_settings(hass, **{CONF_HEAT_PUMP_ENTITY: HEAT_PUMP})
+    await add_circuit(hass, [])
+    await tick(hass, settings)
+    assert settings.runtime_data.last_update_success
+    assert hass.states.get(SOURCE_MODE).state == "active"
+    assert f"Command to {HEAT_PUMP} failed: CloudError: cloud timeout" in caplog.text
 
 
 async def test_the_heat_pump_waits_while_every_circuit_is_off(hass: HomeAssistant, climate_calls, freezer) -> None:

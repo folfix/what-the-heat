@@ -341,13 +341,23 @@ async def test_thermostat_missing_at_startup_is_picked_up_later(hass: HomeAssist
     assert hass.states.get(STATUS).state == "normal"
 
 
-async def test_failing_service_call_does_not_stop_the_room(hass: HomeAssistant, caplog) -> None:
-    assert await async_setup_component(hass, "climate", {})
+class CloudError(Exception):
+    """An error a device's own integration raises, not one of Home Assistant's."""
+
+
+def failing_service(hass: HomeAssistant, domain: str, service: str, error: Exception) -> None:
+    """Register a service that always raises the error."""
 
     async def fail(_call) -> None:
-        raise HomeAssistantError("device offline")
+        raise error
 
-    hass.services.async_register("climate", "set_temperature", fail)
+    hass.services.async_register(domain, service, fail)
+
+
+@pytest.mark.parametrize("error", [HomeAssistantError("device offline"), CloudError("device offline")])
+async def test_failing_service_call_does_not_stop_the_room(hass: HomeAssistant, caplog, error: Exception) -> None:
+    assert await async_setup_component(hass, "climate", {})
+    failing_service(hass, "climate", "set_temperature", error)
     set_thermostat(hass, temperature=20.0, setpoint=15.0)
     entry = await add_room(hass)
     await select_mode(hass, "active")

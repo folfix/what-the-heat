@@ -139,6 +139,28 @@ def read_number(hass: HomeAssistant, entity_id: str | None) -> float | None:
     return None if state is None else _number(state.state)
 
 
+async def async_send_command(
+    hass: HomeAssistant, domain: str, service: str, entity_id: str, data: dict[str, Any] | None = None
+) -> None:
+    """Call a service on a device and log it.
+
+    A failure is logged instead of raised, whatever the device's integration raises: a cloud
+    integration may raise its own errors, not only Home Assistant's. Raising would fail the whole
+    step, and its entities would become unavailable. The next steps see that the device did not
+    change, and send the command again.
+    """
+    if data:
+        LOGGER.info("%s: %s %s", entity_id, service, data)
+    else:
+        LOGGER.info("%s: %s", entity_id, service)
+    try:
+        await hass.services.async_call(domain, service, {ATTR_ENTITY_ID: entity_id, **(data or {})}, blocking=True)
+    except (HomeAssistantError, ValueError, vol.Invalid) as err:
+        LOGGER.warning("Command to %s failed: %s", entity_id, err)
+    except Exception as err:  # noqa: BLE001 - errors of other integrations must not stop the step
+        LOGGER.warning("Command to %s failed: %s: %s", entity_id, type(err).__name__, err)
+
+
 def _learning(learned: LearnedState, integral: float, sun_reference_w: float) -> dict[str, Any]:
     """Return what a room has learned, for the daily row, so that the report shows how it changed."""
     return {
@@ -373,17 +395,8 @@ class ZoneCoordinator(DataUpdateCoordinator[ZoneData]):
         else:
             service = SERVICE_SET_HVAC_MODE
             data = {ATTR_HVAC_MODE: "heat"}
-        LOGGER.info("%s: %s %s", entity_id, service, data)
-        try:
-            await self.hass.services.async_call(
-                domain,
-                service,
-                {ATTR_ENTITY_ID: entity_id, **data},
-                blocking=True,
-            )
-        except (HomeAssistantError, ValueError, vol.Invalid) as err:
-            # The watchdog sees that the thermostat did not change, and sends it again.
-            LOGGER.warning("Command to %s failed: %s", entity_id, err)
+        # If the command fails, the watchdog sees that the thermostat did not change, and sends it again.
+        await async_send_command(self.hass, domain, service, entity_id, data)
 
     def _update_notification(self, problems: frozenset[Problem]) -> None:
         if problems == self._notified:

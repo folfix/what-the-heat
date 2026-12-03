@@ -11,7 +11,6 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
-import voluptuous as vol
 from homeassistant.components import persistent_notification
 from homeassistant.components.climate import (
     ATTR_HVAC_MODE,
@@ -22,16 +21,15 @@ from homeassistant.components.climate import (
     SERVICE_SET_TEMPERATURE,
 )
 from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_TEMPERATURE, STATE_ON
+from homeassistant.const import ATTR_TEMPERATURE, STATE_ON
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, HOT_WATER_STATES, SAVE_INTERVAL_S, STORAGE_VERSION, UPDATE_INTERVAL_S
-from .coordinator import _number, available_state, read_number
+from .coordinator import _number, async_send_command, available_state, read_number
 from .core.heat_source import (
     NOT_FOLLOWING,
     CircuitNeed,
@@ -193,13 +191,7 @@ class HouseCoordinator(DataUpdateCoordinator[HouseData]):
             service, data = SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: command.mode}
         else:
             service, data = SERVICE_SET_TEMPERATURE, {ATTR_TEMPERATURE: command.temperature}
-        LOGGER.info("%s: %s %s", entity_id, service, data)
-        try:
-            await self.hass.services.async_call(
-                CLIMATE_DOMAIN, service, {ATTR_ENTITY_ID: entity_id, **data}, blocking=True
-            )
-        except (HomeAssistantError, ValueError, vol.Invalid) as err:
-            LOGGER.warning("Command to %s failed: %s", entity_id, err)
+        await async_send_command(self.hass, CLIMATE_DOMAIN, service, entity_id, data)
 
     def _update_notification(self, not_following: bool) -> None:
         if not_following == self._notified:
