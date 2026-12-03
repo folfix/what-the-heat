@@ -150,6 +150,18 @@ class HeatSourceTest(unittest.TestCase):
         self.assertEqual(device.mode, "auto")
         self.assertIsNone(step.target)
 
+    def test_an_esphome_samsung_climate_goes_back_to_heat_cool(self) -> None:
+        reading = HeatPumpReading(
+            hvac_mode="heat", target=35.0, hvac_modes=("off", "heat_cool", "heat"), min_temp=25.0, max_temp=38.0
+        )
+        step = HeatSourceRunner(mode=Mode.HANDBACK).step(0.0, [CircuitNeed(32.0, False)], reading)
+        self.assertEqual([command.mode for command in step.commands], ["heat_cool"])
+
+    def test_a_heat_pump_without_a_mode_of_its_own_is_left_as_it_is(self) -> None:
+        reading = HeatPumpReading(hvac_mode="heat", target=35.0, hvac_modes=("off", "heat"), min_temp=25.0, max_temp=38.0)
+        step = HeatSourceRunner(mode=Mode.HANDBACK).step(0.0, [CircuitNeed(32.0, False)], reading)
+        self.assertEqual(step.commands, ())
+
     def test_observe_mode_writes_nothing(self) -> None:
         device = HeatPump()
         step = run(HeatSourceRunner(mode=Mode.OBSERVE), device, [CircuitNeed(32.0, False)], 1.0)

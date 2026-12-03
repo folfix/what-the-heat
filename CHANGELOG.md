@@ -2,6 +2,10 @@
 
 Each version is also a GitHub release with the same notes, which Home Assistant shows when it offers the update.
 
+## 0.16.1
+
+- The heat source also hands the heat pump back to its weather curve when its climate entity calls that mode `heat_cool` instead of `auto`. The ESPHome Samsung NASA climate does that for Samsung's Auto mode. Before, such a heat pump was left in heat mode at its last water temperature. A heat pump that offers neither mode is still left as it is.
+
 ## 0.16.0
 
 - **A circuit can be one thermostat entity.** Choose a thermostat (`climate`) entity as a circuit's **Mixing valve setpoint**, its **Circuit switch**, or both. Its target temperature is the valve's setpoint, kept within the thermostat's own lowest and highest temperature, and its heat and off modes switch the circuit. The TECH i-3 gateway now shows each mixing valve this way, so the separate setpoint number and circuit switch are no longer needed. Change them with **Configure** on each circuit.

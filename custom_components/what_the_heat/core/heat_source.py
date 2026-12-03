@@ -53,8 +53,17 @@ class HeatSourceConfig:
     retry_s: float = 5 * 60.0
     alert_after: int = 3
     control_mode: str = "heat"
-    fallback_mode: str = "auto"
+    # The heat pump's own mode, its weather curve, under the names integrations give it:
+    # SmartThings calls it auto, the ESPHome Samsung NASA climate heat_cool.
+    fallback_modes: tuple[str, ...] = ("auto", "heat_cool")
     max_step_s: float = 5 * 60.0
+
+    def fallback_mode(self, hvac_modes: tuple[str, ...]) -> str | None:
+        """Return the heat pump's own mode among those it offers, the first name while they are unknown,
+        and None when it offers none of them."""
+        if not hvac_modes:
+            return self.fallback_modes[0]
+        return next((mode for mode in self.fallback_modes if mode in hvac_modes), None)
 
 
 class HeatSourceStatus(Enum):
@@ -311,8 +320,8 @@ class HeatSourceRunner:
         if target is None:
             # Back to the heat pump's own mode, once. Whatever happens to it after that is
             # the owner's business.
-            fallback = config.fallback_mode
-            if self._released or (reading.hvac_modes and fallback not in reading.hvac_modes):
+            fallback = config.fallback_mode(reading.hvac_modes)
+            if self._released or fallback is None:
                 return
             if reading.hvac_mode == fallback:
                 self._released = True

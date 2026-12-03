@@ -222,6 +222,21 @@ async def test_unloading_gives_the_heat_pump_its_curve_back(hass: HomeAssistant,
     assert climate_calls["mode"][-1].data == {"entity_id": HEAT_PUMP, "hvac_mode": "auto"}
 
 
+async def test_unloading_gives_an_esphome_samsung_heat_pump_heat_cool_back(hass: HomeAssistant, climate_calls) -> None:
+    set_valve(hass)
+    hass.states.async_set(
+        HEAT_PUMP,
+        "heat",
+        {"hvac_modes": ["off", "heat_cool", "heat"], "min_temp": 25, "max_temp": 38, "current_temperature": 33.0, "temperature": 35},
+    )
+    settings = await add_settings(hass, **{CONF_HEAT_PUMP_ENTITY: HEAT_PUMP})
+    await add_circuit(hass, [])
+    await tick(hass, settings)
+    assert await hass.config_entries.async_unload(settings.entry_id)
+    await hass.async_block_till_done()
+    assert climate_calls["mode"][-1].data == {"entity_id": HEAT_PUMP, "hvac_mode": "heat_cool"}
+
+
 async def test_hand_back_mode_gives_the_heat_pump_its_curve_back(hass: HomeAssistant, climate_calls) -> None:
     set_valve(hass)
     set_heat_pump(hass, "heat", 35)

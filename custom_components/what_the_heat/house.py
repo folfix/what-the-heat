@@ -228,6 +228,6 @@ class HouseCoordinator(DataUpdateCoordinator[HouseData]):
         if entity_id is None or self.runner.mode is not Mode.ACTIVE or self.runner.suspended:
             return
         reading = read_heat_pump(self.hass, entity_id)
-        fallback = self.runner.config.fallback_mode
-        if reading.hvac_mode == self.runner.config.control_mode and (not reading.hvac_modes or fallback in reading.hvac_modes):
+        fallback = self.runner.config.fallback_mode(reading.hvac_modes)
+        if reading.hvac_mode == self.runner.config.control_mode and fallback is not None:
             await self._async_execute(HeatSourceCommand(HeatSourceCommandKind.SET_MODE, mode=fallback))
