@@ -145,6 +145,8 @@ class CircuitRunner:
         learned: float | None = None,
         start: float | None = None,
         learned_s: float = 0.0,
+        raise_s: float = 0.0,
+        lower_s: float = 0.0,
     ) -> None:
         self._config = config or CircuitConfig()
         self._mode = mode
@@ -160,8 +162,10 @@ class CircuitRunner:
         self._water = ExponentialFilter(self._config.water_smoothing_s)
         self._last_step_s: float | None = None
         self._last_supply_s: float | None = None
-        self._raise_s = 0.0
-        self._lower_s = 0.0
+        # The timers towards warmer or cooler water carry on after a restart, so that frequent
+        # restarts do not hold the water where it is.
+        self._raise_s = raise_s
+        self._lower_s = lower_s
         self._below_s = 0.0
         self._commanded: float | None = None
         self._sent_s = 0.0
@@ -228,6 +232,8 @@ class CircuitRunner:
             "learned": self._learned,
             "start": self._config.supply_offset,
             "learned_s": self._learned_s,
+            "raise_s": self._raise_s,
+            "lower_s": self._lower_s,
         }
 
     def _limits(

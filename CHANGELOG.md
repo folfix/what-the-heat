@@ -2,6 +2,12 @@
 
 Each version is also a GitHub release with the same notes, which Home Assistant shows when it offers the update.
 
+## 0.22.0
+
+- **The highest water temperature can be 40 °C.** It was 38 °C at most. The **Highest water temperature** in the shared settings still decides, and stays 38 °C until you raise it. The heat pump's own limits must allow it too: the gateway's climate and the pump's heating water limit (FSV) on its panel.
+- **Restarts no longer hold the heat pump at its temperature.** The margin's hour and the circuits' three hours towards cooler or warmer water used to start again at every restart. On 9 December five restarts within 70 minutes kept the margin at 5 K. They now carry on where they were.
+- **The margin starts again from 3 K, once.** The 5 K came from the older rules, which raised the margin while the heat pump stood at its limit and could not tell a sensor reading 5 K low from a real shortfall. From 3 K it learns as usual: down 0.5 K after an hour without a shortfall, up 1 K after half an hour of one.
+
 ## 0.21.1
 
 - **Room icons on the page.** Each room shows the icon of its area in Home Assistant, the same one as under Settings > Areas:

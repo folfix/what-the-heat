@@ -45,6 +45,7 @@ from .const import (
     DEFAULT_RAISES_WATER,
     DOMAIN,
     MAX_LOWER_DUTY,
+    DEFAULT_MAX_WATER_TEMPERATURE,
     MAX_WATER_TEMPERATURE,
     SAVE_INTERVAL_S,
     STORAGE_VERSION,
@@ -114,7 +115,7 @@ class CircuitCoordinator(DataUpdateCoordinator[CircuitData]):
         self._opening_entity: str | None = config.get(CONF_VALVE_OPENING_ENTITY) or None
         self._rooms = tuple(config.get(CONF_ROOMS) or [])
         self._settings = settings
-        highest = min(float(config.get(CONF_MAX_SETPOINT) or MAX_WATER_TEMPERATURE), MAX_WATER_TEMPERATURE)
+        highest = min(float(config.get(CONF_MAX_SETPOINT) or DEFAULT_MAX_WATER_TEMPERATURE), MAX_WATER_TEMPERATURE)
         lowest = min(float(config.get(CONF_MIN_SETPOINT) or DEFAULT_MIN_SETPOINT), highest)
         self.circuit_config = CircuitConfig(
             min_setpoint=lowest,
@@ -139,6 +140,8 @@ class CircuitCoordinator(DataUpdateCoordinator[CircuitData]):
             learned=stored.get("learned"),
             start=stored.get("start"),
             learned_s=stored.get("learned_s", 0.0),
+            raise_s=stored.get("raise_s", 0.0),
+            lower_s=stored.get("lower_s", 0.0),
         )
 
     def snapshot(self) -> dict[str, Any]:

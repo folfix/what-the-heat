@@ -146,6 +146,14 @@ class CircuitTest(unittest.TestCase):
         self.assertEqual(step.setpoint, 31.0)
         self.assertEqual(actual, 31.0)
 
+    def test_the_timer_towards_cooler_water_carries_on_after_a_restart(self) -> None:
+        circuit = CircuitRunner()
+        step, actual = run(circuit, [LIGHT], 2.0)
+        self.assertEqual(step.setpoint, 32.0)
+        restored = CircuitRunner(**{key: value for key, value in circuit.snapshot().items() if key != "mode"})
+        step, _ = run(restored, [LIGHT], 1.1, actual=actual, start_s=5 * HOUR)
+        self.assertEqual(step.setpoint, 31.0)
+
     def test_the_lowering_threshold_is_the_circuits_setting(self) -> None:
         step, _ = run(CircuitRunner(), [FINE], 3.1)
         self.assertEqual(step.setpoint, 32.0)

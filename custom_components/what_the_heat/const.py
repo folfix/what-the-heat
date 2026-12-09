@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 DOMAIN = "what_the_heat"
-VERSION = "0.21.1"
+VERSION = "0.22.0"
 PLATFORMS = ["binary_sensor", "button", "climate", "number", "select", "sensor", "switch"]
 # A circuit has fewer entities than a room, and the shared settings add the control switch.
 CIRCUIT_PLATFORMS = ["binary_sensor", "select", "sensor"]
@@ -90,7 +90,10 @@ TARGET_STEP = 0.5
 DEFAULT_WATER_TEMPERATURE = 30.0
 MIN_WATER_TEMPERATURE = 20.0
 # Underfloor heating never gets warmer water than this, whatever is configured.
-MAX_WATER_TEMPERATURE = 38.0
+# The highest water temperature the integration ever asks for, and the default of the setting
+# that may lower it. Raised from 38 °C on 2026-12-09 at the owner's request.
+MAX_WATER_TEMPERATURE = 40.0
+DEFAULT_MAX_WATER_TEMPERATURE = 38.0
 DEFAULT_MIN_SETPOINT = 25.0
 # States of the hot water entity that mean the heat pump is heating domestic hot water,
 # such as a three-way valve sensor that reads tank.

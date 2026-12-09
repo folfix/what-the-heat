@@ -161,6 +161,12 @@ class HeatSourceStep:
     buffer_correction: float = 0.0
 
 
+# The rules the margin was learned by. Margins kept from older rules, which also grew while
+# the heat pump stood at its limit and could not tell a sensor reading low from a real
+# shortfall, start again from at most the first margin.
+MARGIN_RULES = 2
+
+
 class HeatSourceRunner:
     """Asks the heat pump for the water the circuits need, and no more."""
 
@@ -172,6 +178,9 @@ class HeatSourceRunner:
         writes: int = 0,
         buffer_learned: float | None = None,
         buffer_start: float | None = None,
+        margin_raise_s: float = 0.0,
+        margin_lower_s: float = 0.0,
+        margin_rules: int | None = None,
     ) -> None:
         self._config = config or HeatSourceConfig()
         # A new start value replaces what was learned from the old one.
@@ -182,14 +191,20 @@ class HeatSourceRunner:
         self._steady_s = 0.0
         self._mode = mode
         self._suspended = False
-        self._margin = self._config.margin if margin is None else margin
+        if margin is None:
+            self._margin = self._config.margin
+        elif margin_rules != MARGIN_RULES:
+            self._margin = min(margin, self._config.margin)
+        else:
+            self._margin = margin
         self._writes = writes
         self._last_step_s: float | None = None
         self._start_s: float | None = None
         self._need: float | None = None
         self._need_s: float | None = None
-        self._raise_s = 0.0
-        self._lower_s = 0.0
+        # The margin's timers carry on after a restart, so that frequent restarts do not hold it.
+        self._raise_s = margin_raise_s
+        self._lower_s = margin_lower_s
         self._fire_hold = False
         self._fire_left_s: float | None = None
         self._idle_s = 0.0
@@ -244,6 +259,9 @@ class HeatSourceRunner:
         return {
             "mode": self._mode.value,
             "margin": self._margin,
+            "margin_rules": MARGIN_RULES,
+            "margin_raise_s": self._raise_s,
+            "margin_lower_s": self._lower_s,
             "writes": self._writes,
             "buffer_learned": self._buffer_learned,
             "buffer_start": self._config.buffer_offset,

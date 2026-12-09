@@ -6,7 +6,7 @@ A Home Assistant custom integration that keeps each room at its target temperatu
 
 - **Per-room control:** a duty cycle applied through ordinary thermostat setpoints.
 - **No floor sensors:** floor temperature is never needed.
-- **Circuits and the heat pump, optional:** each floor circuit gets the lowest mixing valve setpoint at which its neediest room keeps up, and the heat pump the water the circuits need plus a learned margin. No water warmer than the highest allowed temperature, at most 38 °C, is ever asked for.
+- **Circuits and the heat pump, optional:** each floor circuit gets the lowest mixing valve setpoint at which its neediest room keeps up, and the heat pump the water the circuits need plus a learned margin. No water warmer than the highest allowed temperature, 38 °C unless set and at most 40 °C, is ever asked for.
 - **Fireplace, optional:** a fireplace with a water jacket is recognised as it burns. The heat pump waits while the fire covers the need, and the room it warms learns to close earlier.
 - **Learning:** each room's steady demand and, with a PV installation as the sun signal, what the sun does to it at each hour, what the weather and a fire do to it. Losses and recurring gains are planned.
 
@@ -52,7 +52,7 @@ The first time the integration is added, it asks for the settings shared by all 
 
 - **Outdoor temperature:** preferably in the shade. It drives the weather correction described below.
 - **PV power:** the current power of a PV installation, in W or kW. It is the sun signal described below. Use one read locally, since a cloud service may stop for hours.
-- **Heat pump:** its climate entity, with the **Highest water temperature**, 38 °C at most. See the heat source below.
+- **Heat pump:** its climate entity, with the **Highest water temperature**, 38 °C unless set, 40 °C at most. See the heat source below.
 - **Buffer top temperature**, and a **Hot water heating sensor** that is on, or reads `tank`, while the heat pump heats domestic hot water.
 - **Fireplace water jacket temperature** and **Fireplace pump**.
 

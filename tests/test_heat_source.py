@@ -8,6 +8,7 @@ from custom_components.what_the_heat.core.heat_source import (
     HeatSourceConfig,
     HeatSourceRunner,
     HeatSourceStatus,
+    MARGIN_RULES,
 )
 from custom_components.what_the_heat.core.runner import Mode
 
@@ -267,8 +268,21 @@ class HeatSourceTest(unittest.TestCase):
         self.assertEqual(step.writes, 5)
 
     def test_the_margin_survives_a_restart(self) -> None:
-        runner = HeatSourceRunner(margin=5.0)
-        self.assertEqual(HeatSourceRunner(margin=runner.snapshot()["margin"]).step(0.0, [CircuitNeed(30.0, False)], pump()).target, 35.0)
+        runner = HeatSourceRunner(margin=5.0, margin_rules=MARGIN_RULES)
+        restored = HeatSourceRunner(**{key: value for key, value in runner.snapshot().items() if key != "mode"})
+        self.assertEqual(restored.step(0.0, [CircuitNeed(30.0, False)], pump()).target, 35.0)
+
+    def test_a_margin_kept_by_older_rules_starts_again_from_at_most_the_first(self) -> None:
+        self.assertEqual(HeatSourceRunner(margin=5.0).step(0.0, [CircuitNeed(30.0, False)], pump()).margin, 3.0)
+        self.assertEqual(HeatSourceRunner(margin=2.0).step(0.0, [CircuitNeed(30.0, False)], pump()).margin, 2.0)
+
+    def test_the_margins_hour_carries_on_after_a_restart(self) -> None:
+        device = HeatPump()
+        runner = HeatSourceRunner()
+        run(runner, device, [CircuitNeed(32.0, False)], 0.7)
+        restored = HeatSourceRunner(**{key: value for key, value in runner.snapshot().items() if key != "mode"})
+        step = run(restored, device, [CircuitNeed(32.0, False)], 0.4, start_s=2 * HOUR)
+        self.assertEqual(step.margin, 2.5)
 
 
 if __name__ == "__main__":

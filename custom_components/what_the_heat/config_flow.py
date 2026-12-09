@@ -69,6 +69,7 @@ from .const import (
     MAX_TARGET,
     MAX_LOWER_DUTY,
     MAX_SENSOR_OFFSET,
+    DEFAULT_MAX_WATER_TEMPERATURE,
     MAX_WATER_TEMPERATURE,
     MIN_LOWER_DUTY,
     MIN_TARGET,
@@ -116,7 +117,7 @@ SHARED_SCHEMA = vol.Schema(
         vol.Optional(CONF_OUTDOOR_ENTITY): _TEMPERATURE_SENSOR,
         vol.Optional(CONF_PV_ENTITY): EntitySelector(EntitySelectorConfig(domain="sensor", device_class=SensorDeviceClass.POWER)),
         vol.Optional(CONF_HEAT_PUMP_ENTITY): EntitySelector(EntitySelectorConfig(domain=CLIMATE_DOMAIN)),
-        vol.Optional(CONF_MAX_WATER, default=MAX_WATER_TEMPERATURE): _water(),
+        vol.Optional(CONF_MAX_WATER, default=DEFAULT_MAX_WATER_TEMPERATURE): _water(),
         vol.Optional(CONF_BUFFER_ENTITY): _TEMPERATURE_SENSOR,
         vol.Optional(CONF_BUFFER_OFFSET): _offset(),
         vol.Optional(CONF_HOT_WATER_ENTITY): EntitySelector(EntitySelectorConfig(domain=["sensor", BINARY_SENSOR_DOMAIN])),
@@ -204,7 +205,7 @@ def _circuit_fields(hass: HomeAssistant) -> dict[Any, Any]:
         ),
         vol.Optional(CONF_SWITCH_ENTITY): EntitySelector(EntitySelectorConfig(domain=["switch", "input_boolean", CLIMATE_DOMAIN])),
         vol.Required(CONF_MIN_SETPOINT, default=DEFAULT_MIN_SETPOINT): _water(),
-        vol.Required(CONF_MAX_SETPOINT, default=MAX_WATER_TEMPERATURE): _water(),
+        vol.Required(CONF_MAX_SETPOINT, default=DEFAULT_MAX_WATER_TEMPERATURE): _water(),
         vol.Required(CONF_LOWER_DUTY, default=DEFAULT_LOWER_DUTY): NumberSelector(
             NumberSelectorConfig(
                 min=MIN_LOWER_DUTY, max=MAX_LOWER_DUTY, step=1, mode=NumberSelectorMode.BOX, unit_of_measurement=PERCENTAGE

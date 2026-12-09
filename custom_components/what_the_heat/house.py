@@ -123,6 +123,9 @@ class HouseCoordinator(DataUpdateCoordinator[HouseData]):
             writes=stored.get("writes", 0),
             buffer_learned=stored.get("buffer_learned"),
             buffer_start=stored.get("buffer_start"),
+            margin_raise_s=stored.get("margin_raise_s", 0.0),
+            margin_lower_s=stored.get("margin_lower_s", 0.0),
+            margin_rules=stored.get("margin_rules"),
         )
 
     def snapshot(self) -> dict[str, Any]:

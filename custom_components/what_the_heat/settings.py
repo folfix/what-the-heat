@@ -36,6 +36,7 @@ from .const import (
     CONF_WATER_TEMPERATURE,
     DEFAULT_WATER_TEMPERATURE,
     DOMAIN,
+    DEFAULT_MAX_WATER_TEMPERATURE,
     MAX_WATER_TEMPERATURE,
     MIN_WATER_TEMPERATURE,
     SAVE_INTERVAL_S,
@@ -74,7 +75,7 @@ class GlobalSettings:
         # Corrections added to the buffer top and fireplace sensors, in kelvin.
         self.buffer_offset = 0.0
         self.fireplace_offset = 0.0
-        self.max_water = MAX_WATER_TEMPERATURE
+        self.max_water = DEFAULT_MAX_WATER_TEMPERATURE
         # Updated every minute by the shared settings entry while it runs.
         self.fire = FireDetector()
         # The control switch. Off, nothing is written or watched.
@@ -112,7 +113,7 @@ class GlobalSettings:
         self.buffer_offset = float(options.get(CONF_BUFFER_OFFSET) or 0.0)
         self.fireplace_offset = float(options.get(CONF_FIREPLACE_OFFSET) or 0.0)
         # The setting can lower the highest water temperature, never raise it.
-        self.max_water = min(MAX_WATER_TEMPERATURE, float(options.get(CONF_MAX_WATER) or MAX_WATER_TEMPERATURE))
+        self.max_water = min(MAX_WATER_TEMPERATURE, float(options.get(CONF_MAX_WATER) or DEFAULT_MAX_WATER_TEMPERATURE))
         if self.pv_entity != self._sun_entity:
             # Another installation has its own full sun. A saved sensor that no longer exists was
             # renamed while this version was not running, so it keeps its full sun too.

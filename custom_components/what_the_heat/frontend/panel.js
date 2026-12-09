@@ -38,7 +38,7 @@
     handed_back: ["", "On its own curve"],
   };
   const WATER_MIN = 20;
-  const WATER_MAX = 38;
+  const WATER_MAX = 40;
   const UNUSABLE = new Set(["unavailable", "unknown", undefined]);
   // The rooms, and the boiler room view with everything technical.
   const TABS = [["rooms", "Rooms"], ["tech", "Boiler room"]];

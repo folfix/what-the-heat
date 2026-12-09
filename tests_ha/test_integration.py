@@ -463,7 +463,7 @@ async def test_saved_water_temperature_is_restored(hass: HomeAssistant, hass_sto
 async def test_water_temperature_stays_within_limits(hass: HomeAssistant) -> None:
     set_thermostat(hass)
     await add_room(hass)
-    for value in (19.5, 38.5):
+    for value in (19.5, 40.5):
         with pytest.raises(vol.Invalid):
             await set_water(hass, value)
     assert float(hass.states.get(WATER).state) == 30.0
