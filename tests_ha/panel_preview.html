@@ -145,10 +145,11 @@
         const room = rooms.find((item) => id.includes(`.${item.id}_`));
         if (!room) continue;
         const demand = id.endsWith("_learned_demand");
-        const center = demand ? room.learned ?? 30 : room.target;
+        const center = demand ? room.learned ?? 30 : room.temp ?? room.target;
         const rows = [];
         for (let time = start, index = 0; time < Date.now(); time += step, index += 1) {
-          const wobble = demand ? 6 * Math.exp(-index / 8) - 3 * Math.exp(-index / 8) : 0.25 * Math.sin(index / (step === 300000 ? 30 : 5)) + 0.1 * Math.sin(index / 3);
+          const swing = id.includes(".kitchen_") ? 2.5 : 0.25;
+          const wobble = demand ? 6 * Math.exp(-index / 8) - 3 * Math.exp(-index / 8) : swing * Math.sin(index / (step === 300000 ? 30 : 5)) + 0.1 * Math.sin(index / 3);
           rows.push({ start: time, end: time + step, mean: center + wobble });
         }
         result[id] = rows;

@@ -171,7 +171,7 @@
     .stepper { display: flex; align-items: center; gap: 4px; flex: none; }
     .stepper .step { width: 34px; height: 34px; font-size: 18px; }
     .stepper b { min-width: 42px; text-align: center; font-weight: 500; font-variant-numeric: tabular-nums; }
-    .spark { display: block; width: 100%; height: 36px; }
+    .spark { display: block; width: 100%; height: 36px; overflow: hidden; }
     .table-card { padding: 4px 8px; overflow-x: auto; }
     .ltable { width: 100%; border-collapse: collapse; font-size: 13px; }
     .ltable th { text-align: left; font-weight: 400; font-size: 12px; color: var(--secondary-text-color, #666); padding: 6px 8px; }
@@ -187,7 +187,7 @@
     .cname { overflow-wrap: anywhere; font-size: 14px; }
     .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; }
     .chart { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 4px; }
-    .chart svg { display: block; width: 100%; height: 120px; }
+    .chart svg { display: block; width: 100%; height: 120px; overflow: hidden; }
     .yl { display: flex; flex-direction: column; justify-content: space-between; font-size: 11px; color: var(--secondary-text-color, #666); text-align: right; }
     .xl { display: flex; justify-content: space-between; font-size: 11px; color: var(--secondary-text-color, #666); margin-left: 48px; }
     .heat { border-collapse: separate; border-spacing: 2px; font-size: 12px; }
@@ -690,11 +690,12 @@
         .filter(([time, value]) => Number.isFinite(time) && Number.isFinite(value));
     }
 
-    // An SVG path through [time, value] points, scaled into a box.
+    // An SVG path through [time, value] points, scaled into a box. What lies beyond the box
+    // is clipped by the SVG, rather than drawn flat along its edge.
     _path(points, from, to, low, high, width, height) {
       if (!points.length) return "";
       const x = (time) => ((time - from) / (to - from)) * width;
-      const y = (value) => height - ((Math.min(high, Math.max(low, value)) - low) / (high - low)) * height;
+      const y = (value) => height - ((value - low) / (high - low)) * height;
       return points.map(([time, value], index) => `${index ? "L" : "M"}${x(time).toFixed(1)},${y(value).toFixed(1)}`).join("");
     }
 
@@ -751,6 +752,17 @@
       return `<div class="stepper"><button class="step" data-action="target" data-room="${room.id}" data-delta="-0.5" aria-label="Lower the target of ${name}">−</button><b>${target == null ? "–" : this._format(target, 1)}</b><button class="step" data-action="target" data-room="${room.id}" data-delta="0.5" aria-label="Raise the target of ${name}">+</button></div>`;
     }
 
+    // How far a chart reaches either side of the target: enough for the data, in half degrees,
+    // between the given bounds.
+    _span(deviations, minimum, maximum) {
+      const peak = deviations.reduce((largest, value) => Math.max(largest, Math.abs(value)), 0);
+      return Math.min(maximum, Math.max(minimum, Math.ceil(peak * 2) / 2));
+    }
+
+    _degrees(value) {
+      return `${this._format(value, value % 1 ? 1 : 0)} °C`;
+    }
+
     _signed(value, digits) {
       return `${value >= 0 ? "+" : "−"}${this._format(Math.abs(value), digits)}%`;
     }
@@ -784,12 +796,13 @@
     _spark(points, target) {
       if (target == null) return "";
       const now = Date.now();
-      const low = target - 1;
-      const high = target + 1;
+      const span = this._span(points.map(([, value]) => value - target), 1, 3);
+      const low = target - span;
+      const high = target + span;
       const top = ((high - (target + 0.3)) / (high - low)) * 36;
       const line = this._path(points, now - 24 * HOUR, now, low, high, 200, 36);
       const path = line ? `<path d="${line}" fill="none" style="stroke:var(--primary-color, #03a9f4)" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>` : "";
-      return `<svg class="spark" viewBox="0 0 200 36" preserveAspectRatio="none" role="img" aria-label="Last 24 hours, the band is the target ±0.3 °C"><rect x="0" y="${top.toFixed(1)}" width="200" height="${((0.6 / (high - low)) * 36).toFixed(1)}" style="fill:var(--primary-color, #03a9f4);opacity:0.12"/>${path}</svg>`;
+      return `<svg class="spark" viewBox="0 0 200 36" preserveAspectRatio="none" role="img" aria-label="Last 24 hours within ±${this._degrees(span)} of the target, the band is the target ±0.3 °C"><rect x="0" y="${top.toFixed(1)}" width="200" height="${((0.6 / (high - low)) * 36).toFixed(1)}" style="fill:var(--primary-color, #03a9f4);opacity:0.12"/>${path}</svg>`;
     }
 
     _learningTable(rooms, infos) {
@@ -830,15 +843,16 @@
     _deviationChart(series, stats) {
       const now = Date.now();
       const from = now - 24 * HOUR;
+      const deviations = series.map(({ info }) => (info.target == null ? [] : this._points(stats, info.temperatureId).map(([time, value]) => [time, value - info.target])));
+      const span = this._span(deviations.flat().map(([, value]) => value), 1, 3);
       const lines = series
-        .map(({ info, color }) => {
-          if (info.target == null) return "";
-          const points = this._points(stats, info.temperatureId).map(([time, value]) => [time, value - info.target]);
-          const path = this._path(points, from, now, -1, 1, 600, 120);
+        .map(({ color }, index) => {
+          const path = this._path(deviations[index], from, now, -span, span, 600, 120);
           return path ? `<path d="${path}" fill="none" stroke="${color}" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>` : "";
         })
         .join("");
-      return `<div class="chart"><div class="yl"><span>+1 °C</span><span>target</span><span>−1 °C</span></div><svg viewBox="0 0 600 120" preserveAspectRatio="none" role="img" aria-label="Last 24 hours of each room against its own target"><rect x="0" y="42" width="600" height="36" style="fill:var(--primary-color, #03a9f4);opacity:0.1"/><line x1="0" x2="600" y1="60" y2="60" style="stroke:var(--divider-color, #e0e0e0)" vector-effect="non-scaling-stroke"/>${lines}</svg></div><div class="xl"><span>24 h ago</span><span>12 h ago</span><span>now</span></div>`;
+      const band = (0.3 / span) * 60;
+      return `<div class="chart"><div class="yl"><span>+${this._degrees(span)}</span><span>target</span><span>−${this._degrees(span)}</span></div><svg viewBox="0 0 600 120" preserveAspectRatio="none" role="img" aria-label="Last 24 hours of each room against its own target"><rect x="0" y="${(60 - band).toFixed(1)}" width="600" height="${(2 * band).toFixed(1)}" style="fill:var(--primary-color, #03a9f4);opacity:0.1"/><line x1="0" x2="600" y1="60" y2="60" style="stroke:var(--divider-color, #e0e0e0)" vector-effect="non-scaling-stroke"/>${lines}</svg></div><div class="xl"><span>24 h ago</span><span>12 h ago</span><span>now</span></div>`;
     }
 
     _sunMap(rooms, infos) {
@@ -925,12 +939,13 @@
     _weekChart(points, target) {
       if (target == null) return "";
       const now = Date.now();
-      const low = target - 1.5;
-      const high = target + 1.5;
+      const span = this._span(points.map(([, value]) => value - target), 1.5, 4);
+      const low = target - span;
+      const high = target + span;
       const top = ((high - (target + 0.3)) / (high - low)) * 100;
       const path = this._path(points, now - 7 * 24 * HOUR, now, low, high, 600, 100);
       const line = path ? `<path d="${path}" fill="none" style="stroke:var(--primary-color, #03a9f4)" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>` : "";
-      return `<div class="chart"><div class="yl"><span>+1.5 °C</span><span>target</span><span>−1.5 °C</span></div><svg viewBox="0 0 600 100" preserveAspectRatio="none" role="img" aria-label="Last 7 days of the room temperature against its target"><rect x="0" y="${top.toFixed(1)}" width="600" height="${((0.6 / (high - low)) * 100).toFixed(1)}" style="fill:var(--primary-color, #03a9f4);opacity:0.12"/>${line}</svg></div><div class="xl"><span>7 days ago</span><span>now</span></div>`;
+      return `<div class="chart"><div class="yl"><span>+${this._degrees(span)}</span><span>target</span><span>−${this._degrees(span)}</span></div><svg viewBox="0 0 600 100" preserveAspectRatio="none" role="img" aria-label="Last 7 days of the room temperature against its target"><rect x="0" y="${top.toFixed(1)}" width="600" height="${((0.6 / (high - low)) * 100).toFixed(1)}" style="fill:var(--primary-color, #03a9f4);opacity:0.12"/>${line}</svg></div><div class="xl"><span>7 days ago</span><span>now</span></div>`;
     }
 
     _sunCurve(info) {

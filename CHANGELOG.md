@@ -2,6 +2,10 @@
 
 Each version is also a GitHub release with the same notes, which Home Assistant shows when it offers the update.
 
+## 0.20.1
+
+- The charts on the page scale to their data, from ±1 °C up to ±3 °C around the target (±1.5 to ±4 °C on a room's week). A reading beyond that leaves the chart and is cut off, instead of being drawn as a flat line along its edge.
+
 ## 0.20.0
 
 - **Three layouts of the What the Heat page to compare.** The page has tabs now, and the one you choose is kept in the browser:
