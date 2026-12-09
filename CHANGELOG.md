@@ -2,6 +2,13 @@
 
 Each version is also a GitHub release with the same notes, which Home Assistant shows when it offers the update.
 
+## 0.21.1
+
+- **Room icons on the page.** Each room shows the icon of its area in Home Assistant, the same one as under Settings > Areas:
+  - in the room list at the top, in the text colour;
+  - in the sun map, the heat need and the chart's legend, in the room's colour, the same as its line in the chart.
+- A room whose area has no icon gets a house in the list and a coloured square elsewhere. The Boiler room tab shows the icons too.
+
 ## 0.21.0
 
 - **The What the Heat page in its final layout.** It opens on the new **Rooms** tab:

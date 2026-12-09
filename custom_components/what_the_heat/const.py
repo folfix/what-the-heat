@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 DOMAIN = "what_the_heat"
-VERSION = "0.21.0"
+VERSION = "0.21.1"
 PLATFORMS = ["binary_sensor", "button", "climate", "number", "select", "sensor", "switch"]
 # A circuit has fewer entities than a room, and the shared settings add the control switch.
 CIRCUIT_PLATFORMS = ["binary_sensor", "select", "sensor"]

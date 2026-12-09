@@ -191,6 +191,12 @@
     .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 10px 0 0 48px; font-size: 12px; color: var(--secondary-text-color, #666); }
     .legend span { display: inline-flex; align-items: center; }
     .legend .swatch { margin-right: 6px; }
+    .ricon { flex: none; --mdc-icon-size: 22px; margin-right: 10px; color: var(--primary-text-color, #1c1c1c); --icon-primary-color: var(--primary-text-color, #1c1c1c); }
+    .ticon { flex: none; --mdc-icon-size: 16px; margin-right: 6px; vertical-align: -3px; }
+    .licon { flex: none; --mdc-icon-size: 16px; margin-right: 4px; }
+    .hicon { --mdc-icon-size: 20px; margin-right: 6px; vertical-align: -3px; color: var(--secondary-text-color, #666); }
+    .nname { display: flex; align-items: center; min-width: 0; }
+    .heat td.hname .swatch { vertical-align: 0; }
     @media (max-width: 520px) {
       .rrow { gap: 8px; padding: 6px 10px; }
       .rname { font-size: 15px; }
@@ -255,7 +261,8 @@
           const floor = area && area.floor_id ? (this._hass.floors || {})[area.floor_id] : undefined;
           const level = floor && floor.level != null ? floor.level : null;
           const floorName = floor ? floor.name : "";
-          return { id, entities, name: device.name_by_user || device.name || id, area: area ? area.name : "", level, floorName };
+          const icon = area && area.icon ? area.icon : "";
+          return { id, entities, name: device.name_by_user || device.name || id, area: area ? area.name : "", icon, level, floorName };
         })
         .sort((a, b) => a.name.localeCompare(b.name));
     }
@@ -534,7 +541,7 @@
       return `
         <section class="card room ${reasons.length ? "problem" : ""}" aria-label="${name}">
           <div class="top">
-            <div><h2>${name}</h2>${room.area ? `<div class="area">${escapeHtml(room.area)}</div>` : ""}</div>
+            <div><h2>${room.icon ? `<ha-icon class="hicon" icon="${escapeHtml(room.icon)}"></ha-icon>` : ""}${name}</h2>${room.area ? `<div class="area">${escapeHtml(room.area)}</div>` : ""}</div>
             <span class="chip ${chip[0]}">${chip[1]}</span>
           </div>
           <div class="temps">
@@ -703,6 +710,15 @@
       return `${value >= 0 ? "+" : "−"}${this._format(Math.abs(value), digits)}%`;
     }
 
+    // The icon of a room's area in the room's colour, or a square of that colour when the area
+    // has none. The theme's icon colour is overridden too, since it would win over the text colour.
+    // Without a colour the icon takes the text's, and a room with no area icon gets a house.
+    _icon(room, color, kind) {
+      if (!color) return `<ha-icon class="${kind}" icon="${escapeHtml(room.icon || "mdi:home-outline")}"></ha-icon>`;
+      if (!room.icon) return `<span class="swatch" style="background:${color}"></span>`;
+      return `<ha-icon class="${kind}" icon="${escapeHtml(room.icon)}" style="color:${color};--icon-primary-color:${color}"></ha-icon>`;
+    }
+
     // A room's name as the page shows it, without the " AUTO" its device is often named with.
     _label(room) {
       return room.name.replace(/\s+AUTO$/i, "") || room.name;
@@ -765,15 +781,15 @@
             floor.rooms
               .map((room) => {
                 const info = infos.get(room.id);
-                return `<div class="rrow"><span class="rname"><span class="swatch" style="background:${colors.get(room.id)}"></span>${escapeHtml(this._label(room))}</span><span class="rtemp">${info.cur == null ? "–" : this._format(info.cur, 1) + "°"}</span>${this._stepper(room, info.target)}</div>`;
+                return `<div class="rrow"><span class="rname">${this._icon(room, null, "ricon")}${escapeHtml(this._label(room))}</span><span class="rtemp">${info.cur == null ? "–" : this._format(info.cur, 1) + "°"}</span>${this._stepper(room, info.target)}</div>`;
               })
               .join(""),
         )
         .join("");
-      return `<div class="card rlist" role="group" aria-label="Room targets">${list}</div>${this._sunMap(ordered, infos)}${this._needBars(ordered, infos)}${this._houseChart(ordered, infos, colors)}`;
+      return `<div class="card rlist" role="group" aria-label="Room targets">${list}</div>${this._sunMap(ordered, infos, colors)}${this._needBars(ordered, infos, colors)}${this._houseChart(ordered, infos, colors)}`;
     }
 
-    _sunMap(rooms, infos) {
+    _sunMap(rooms, infos, colors) {
       const hours = Array.from({ length: 14 }, (_, index) => index + 6);
       const learned = rooms.filter((room) => {
         const info = infos.get(room.id);
@@ -792,18 +808,18 @@
               return `<td title="${this._format(value, 0)}% at ${hour}:00" style="background:${alpha ? `rgba(242, 166, 0, ${alpha.toFixed(2)})` : "var(--secondary-background-color, #eee)"}"></td>`;
             })
             .join("");
-          return `<tr><td class="hname">${escapeHtml(this._label(room))}${info.sunActive ? "" : ' <span class="small">(still learning)</span>'}</td>${cells}</tr>`;
+          return `<tr><td class="hname">${this._icon(room, colors.get(room.id), "ticon")}${escapeHtml(this._label(room))}${info.sunActive ? "" : ' <span class="small">(still learning)</span>'}</td>${cells}</tr>`;
         })
         .join("");
       return `<h2 class="section">What the sun does</h2><p class="small">The share of the heat need that full sun takes off, by hour of solar time. Darker is more.</p><div class="card table-card"><table class="heat">${head}${body}</table></div>`;
     }
 
-    _needBars(rooms, infos) {
+    _needBars(rooms, infos, colors) {
       const rows = rooms
         .map((room) => ({ room, info: infos.get(room.id) }))
         .filter(({ info }) => info.demand !== null)
         .sort((a, b) => b.info.demand - a.info.demand)
-        .map(({ room, info }) => `<div class="nrow"><span>${escapeHtml(this._label(room))}</span><div class="lbar"><div style="width:${Math.min(100, Math.max(0, info.demand))}%"></div></div><span class="small">${this._format(info.demand, 0)}%${info.weatherRel !== null ? ` · ${this._signed(info.weatherRel, 1)}/°C` : ""}</span></div>`)
+        .map(({ room, info }) => `<div class="nrow"><span class="nname">${this._icon(room, colors.get(room.id), "ticon")}<span>${escapeHtml(this._label(room))}</span></span><div class="lbar"><div style="width:${Math.min(100, Math.max(0, info.demand))}%"></div></div><span class="small">${this._format(info.demand, 0)}%${info.weatherRel !== null ? ` · ${this._signed(info.weatherRel, 1)}/°C` : ""}</span></div>`)
         .join("");
       return `<h2 class="section">Heat need and weather</h2><p class="small">The share of time each loop must be open at today's water, and what each degree colder than usual outside adds.</p><div class="card nbars">${rows || '<span class="small">Nothing learned yet.</span>'}</div>`;
     }
@@ -825,7 +841,7 @@
         })
         .join("");
       const band = (0.3 / span) * 100;
-      const legend = rooms.map((room) => `<span><span class="swatch" style="background:${colors.get(room.id)}"></span>${escapeHtml(this._label(room))}</span>`).join("");
+      const legend = rooms.map((room) => `<span>${this._icon(room, colors.get(room.id), "licon")}${escapeHtml(this._label(room))}</span>`).join("");
       return `<h2 class="section">The last 24 hours</h2><p class="small">Each room against its own target. The band is the target ±0.3 °C.</p>
         <div class="card house"><div class="chart"><div class="yl"><span>+${this._degrees(span)}</span><span>target</span><span>−${this._degrees(span)}</span></div><svg viewBox="0 0 600 200" preserveAspectRatio="none" role="img" aria-label="Last 24 hours of every room against its own target"><rect x="0" y="${(100 - band).toFixed(1)}" width="600" height="${(2 * band).toFixed(1)}" style="fill:var(--primary-color, #03a9f4);opacity:0.1"/><line x1="0" x2="600" y1="100" y2="100" style="stroke:var(--divider-color, #e0e0e0)" vector-effect="non-scaling-stroke"/>${lines}</svg></div><div class="xl"><span>24 h ago</span><span>12 h ago</span><span>now</span></div><div class="legend">${legend}</div></div>`;
     }

@@ -89,6 +89,25 @@
     const value = { heat_source_mode: SOURCE.mode, heat_source_status: SOURCE.status, heat_source_writes: SOURCE.writes }[key];
     return { ...base, state: String(value) };
   };
+  const ICONS = { kitchen: "mdi:pot-steam", office: "mdi:desk", bedroom: "mdi:bed", living: "mdi:sofa" };
+  // Home Assistant draws its icons with <ha-icon>; here a ring with the icon's first letter stands in.
+  if (!customElements.get("ha-icon")) {
+    customElements.define("ha-icon", class extends HTMLElement {
+      connectedCallback() {
+        const letter = (this.getAttribute("icon") || "").replace("mdi:", "").charAt(0).toUpperCase();
+        this.style.display = "inline-flex";
+        this.style.alignItems = "center";
+        this.style.justifyContent = "center";
+        this.style.width = this.style.height = "var(--mdc-icon-size, 24px)";
+        this.style.border = "2px solid currentColor";
+        this.style.borderRadius = "50%";
+        this.style.boxSizing = "border-box";
+        this.style.fontSize = "10px";
+        this.style.fontWeight = "700";
+        this.textContent = letter;
+      }
+    });
+  }
   const panel = document.getElementById("panel");
   let rooms = ROOMS;
   let circuits = CIRCUITS;
@@ -113,8 +132,9 @@
     if (rooms.length) addDevice("heat_source", "What the Heat", SOURCE_KEYS, sourceState);
     for (const circuit of circuits) addDevice(circuit.id, circuit.name, CIRCUIT_KEYS, (key) => circuitState(circuit, key));
     for (const room of rooms) {
-      hass.devices[room.id] = { name: room.name, area_id: room.area };
-      if (room.area) hass.areas[room.area] = { name: room.area, floor_id: FLOORS[room.area] };
+      // Each room has an area of its own, with an icon as Home Assistant's areas have; the hall has none.
+      hass.devices[room.id] = { name: room.name, area_id: room.area ? room.id : "" };
+      if (room.area) hass.areas[room.id] = { name: room.area, floor_id: FLOORS[room.area], icon: ICONS[room.id] };
       for (const [key, domain] of Object.entries(KEYS)) {
         const entityId = `${domain}.${room.id}_${key}`;
         hass.entities[entityId] = { entity_id: entityId, device_id: room.id, platform: "what_the_heat", translation_key: key };
