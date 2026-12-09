@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 from .const import (
     CIRCUIT_PLATFORMS,
+    CONF_HEAT_PUMP_ENTITY,
     DOMAIN,
     PLATFORMS,
     SHARED_PLATFORMS,
@@ -72,7 +73,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Unload an entry. A room gets its plain target back, and the heat pump its own mode."""
+    """Unload an entry. A room gets its plain target back.
+
+    The heat pump gets its own mode back only when the shared settings are disabled. A reload,
+    after their options change, takes control back within a minute, so the heat pump keeps its
+    mode meanwhile instead of switching to its weather curve and back (owner's request,
+    2026-12-09). Deleting them hands it back in `async_remove_entry`.
+    """
     from .panel import remove_panel_if_unused  # noqa: PLC0415
 
     if is_room_entry(entry):
@@ -81,7 +88,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         platforms = SHARED_PLATFORMS if is_settings_entry(entry) else CIRCUIT_PLATFORMS
     unloaded = await hass.config_entries.async_unload_platforms(entry, platforms)
     if unloaded:
-        await entry.runtime_data.async_release()
+        if is_settings_entry(entry):
+            await entry.runtime_data.async_release(hand_back=entry.disabled_by is not None)
+        else:
+            await entry.runtime_data.async_release()
         remove_panel_if_unused(hass, entry)
     return unloaded
 
@@ -93,10 +103,17 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     from .const import STORAGE_VERSION  # noqa: PLC0415
 
     if is_settings_entry(entry):
-        from .settings import async_apply_settings  # noqa: PLC0415
+        from .house import async_hand_back_heat_pump  # noqa: PLC0415
+        from .settings import async_apply_settings, async_get_settings  # noqa: PLC0415
 
+        store = Store(hass, STORAGE_VERSION, f"{DOMAIN}.heat_source")
+        # Deleted, the heat pump gets its own mode back, unless it was not under control.
+        heat_pump = entry.options.get(CONF_HEAT_PUMP_ENTITY)
+        stored = ((await store.async_load()) or {}).get("runner", {})
+        if heat_pump and stored.get("mode", "active") == "active" and (await async_get_settings(hass)).enabled:
+            await async_hand_back_heat_pump(hass, heat_pump)
         await async_apply_settings(hass, {})
-        await Store(hass, STORAGE_VERSION, f"{DOMAIN}.heat_source").async_remove()
+        await store.async_remove()
         return
     await Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}").async_remove()
 

@@ -77,7 +77,7 @@ When every circuit has been switched off for 15 minutes, the heat pump is asked 
 
 While the fireplace burns and the buffer is already warmer than the circuits need, the heat pump is asked for its lowest temperature, so that the fire does the work. It gets its target back when the buffer cools, and waits an hour before handing over to the fire again.
 
-When the integration stops, on every restart too, in hand back mode, and when no circuit has needed anything for 30 minutes, the heat pump goes back to its own mode, its weather curve: `auto` in SmartThings, `heat_cool` in an ESPHome Samsung NASA climate. If Home Assistant fails without stopping, the heat pump keeps its last water temperature.
+In hand back mode, when the control switch goes off, when the shared settings are disabled or deleted, and when no circuit has needed anything for 30 minutes, the heat pump goes back to its own mode, its weather curve: `auto` in SmartThings, `heat_cool` in an ESPHome Samsung NASA climate. A restart, or a reload of the shared settings after a change of their options, leaves it in heat mode at its last water temperature, and control resumes within a minute. If Home Assistant fails, the heat pump keeps its last water temperature too.
 
 ### Water temperature for rooms on no circuit
 

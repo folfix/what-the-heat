@@ -22,7 +22,7 @@ A Home Assistant custom integration for water-based underfloor heating. Requirem
 ## Design constraints
 
 - There are no floor sensors and there will be none. Floor temperature must never be a required input.
-- Each floor circuit sets its mixing valve from the demand of its rooms, and the heat source asks the heat pump for the water the circuits need. The heat pump runs in heat mode while controlled and goes back to its own auto mode when the integration stops or hands it back. No water temperature above the highest allowed one, 40 °C at most (38 °C until 2026-12-09), is ever written. Rooms on no circuit use the global water temperature set on the sidebar page.
+- Each floor circuit sets its mixing valve from the demand of its rooms, and the heat source asks the heat pump for the water the circuits need. The heat pump runs in heat mode while controlled and goes back to its own auto mode when it is handed back, when the control switch goes off, and when the shared settings are disabled or deleted. A reload of the shared settings or a restart leaves it in heat mode (owner decision, 2026-12-09). No water temperature above the highest allowed one, 40 °C at most (38 °C until 2026-12-09), is ever written. Rooms on no circuit use the global water temperature set on the sidebar page.
 - `custom_components/what_the_heat/__init__.py` must stay free of top-level Home Assistant imports, since importing the core runs it.
 - The control core has no Home Assistant imports and no third-party dependencies, so that it runs in the simulator and in unit tests. Decisions belong in the core, and the Home Assistant layer stays thin.
 - A new room or circuit starts in active mode, and so does the heat source. Observe mode never writes to a device.

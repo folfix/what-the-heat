@@ -1,6 +1,7 @@
 """Circuits, the heat pump and the fireplace inside Home Assistant, with stand-in entities."""
 
 import pytest
+from homeassistant.config_entries import ConfigEntryDisabler
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.setup import async_setup_component
@@ -217,18 +218,40 @@ async def test_without_circuits_the_heat_pump_is_left_alone(hass: HomeAssistant,
     assert hass.states.get(STATUS).state == "handed_back"
 
 
-async def test_unloading_gives_the_heat_pump_its_curve_back(hass: HomeAssistant, climate_calls) -> None:
+async def test_disabling_gives_the_heat_pump_its_curve_back(hass: HomeAssistant, climate_calls) -> None:
     set_valve(hass)
     set_heat_pump(hass, "heat", 35)
     settings = await add_settings(hass, **{CONF_HEAT_PUMP_ENTITY: HEAT_PUMP})
     await add_circuit(hass, [])
     await tick(hass, settings)
-    assert await hass.config_entries.async_unload(settings.entry_id)
+    assert await hass.config_entries.async_set_disabled_by(settings.entry_id, ConfigEntryDisabler.USER)
     await hass.async_block_till_done()
     assert climate_calls["mode"][-1].data == {"entity_id": HEAT_PUMP, "hvac_mode": "auto"}
 
 
-async def test_unloading_gives_an_esphome_samsung_heat_pump_heat_cool_back(hass: HomeAssistant, climate_calls) -> None:
+async def test_deleting_gives_the_heat_pump_its_curve_back(hass: HomeAssistant, climate_calls) -> None:
+    set_valve(hass)
+    set_heat_pump(hass, "heat", 35)
+    settings = await add_settings(hass, **{CONF_HEAT_PUMP_ENTITY: HEAT_PUMP})
+    await add_circuit(hass, [])
+    await tick(hass, settings)
+    await hass.config_entries.async_remove(settings.entry_id)
+    await hass.async_block_till_done()
+    assert climate_calls["mode"][-1].data == {"entity_id": HEAT_PUMP, "hvac_mode": "auto"}
+
+
+async def test_a_reload_keeps_the_heat_pump_in_heat_mode(hass: HomeAssistant, climate_calls) -> None:
+    set_valve(hass)
+    set_heat_pump(hass, "heat", 35)
+    settings = await add_settings(hass, **{CONF_HEAT_PUMP_ENTITY: HEAT_PUMP})
+    await add_circuit(hass, [])
+    await tick(hass, settings)
+    assert await hass.config_entries.async_reload(settings.entry_id)
+    await hass.async_block_till_done()
+    assert all(call.data["hvac_mode"] == "heat" for call in climate_calls["mode"])
+
+
+async def test_disabling_gives_an_esphome_samsung_heat_pump_heat_cool_back(hass: HomeAssistant, climate_calls) -> None:
     set_valve(hass)
     hass.states.async_set(
         HEAT_PUMP,
@@ -238,7 +261,7 @@ async def test_unloading_gives_an_esphome_samsung_heat_pump_heat_cool_back(hass:
     settings = await add_settings(hass, **{CONF_HEAT_PUMP_ENTITY: HEAT_PUMP})
     await add_circuit(hass, [])
     await tick(hass, settings)
-    assert await hass.config_entries.async_unload(settings.entry_id)
+    assert await hass.config_entries.async_set_disabled_by(settings.entry_id, ConfigEntryDisabler.USER)
     await hass.async_block_till_done()
     assert climate_calls["mode"][-1].data == {"entity_id": HEAT_PUMP, "hvac_mode": "heat_cool"}
 

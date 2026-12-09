@@ -68,6 +68,15 @@ class HouseData:
     defrost: bool | None = None
 
 
+async def async_hand_back_heat_pump(hass: HomeAssistant, entity_id: str, config: HeatSourceConfig | None = None) -> None:
+    """Give the heat pump its own mode back, if it is still in the mode it was controlled in."""
+    config = config or HeatSourceConfig()
+    reading = read_heat_pump(hass, entity_id)
+    fallback = config.fallback_mode(reading.hvac_modes)
+    if reading.hvac_mode == config.control_mode and fallback is not None:
+        await async_send_command(hass, CLIMATE_DOMAIN, SERVICE_SET_HVAC_MODE, entity_id, {ATTR_HVAC_MODE: fallback})
+
+
 def read_heat_pump(hass: HomeAssistant, entity_id: str) -> HeatPumpReading:
     """Translate the heat pump's climate entity. Everything is empty while it is unavailable."""
     state = available_state(hass, entity_id)
@@ -242,8 +251,8 @@ class HouseCoordinator(DataUpdateCoordinator[HouseData]):
         await self.async_refresh()
         await self._store.async_save(self.snapshot())
 
-    async def async_release(self) -> None:
-        """Stop controlling the heat pump and give it back its own mode, usually its weather curve."""
+    async def async_release(self, hand_back: bool = True) -> None:
+        """Stop controlling the heat pump, and with `hand_back` give it back its own mode, usually its weather curve."""
         if self._follow_up is not None:
             self._follow_up()
             self._follow_up = None
@@ -251,9 +260,6 @@ class HouseCoordinator(DataUpdateCoordinator[HouseData]):
         self.settings.fire.update(dt_util.utcnow().timestamp(), None, None)
         persistent_notification.async_dismiss(self.hass, f"{DOMAIN}_heat_source")
         entity_id = self.settings.heat_pump_entity
-        if entity_id is None or self.runner.mode is not Mode.ACTIVE or self.runner.suspended:
+        if not hand_back or entity_id is None or self.runner.mode is not Mode.ACTIVE or self.runner.suspended:
             return
-        reading = read_heat_pump(self.hass, entity_id)
-        fallback = self.runner.config.fallback_mode(reading.hvac_modes)
-        if reading.hvac_mode == self.runner.config.control_mode and fallback is not None:
-            await self._async_execute(HeatSourceCommand(HeatSourceCommandKind.SET_MODE, mode=fallback))
+        await async_hand_back_heat_pump(self.hass, entity_id, self.runner.config)

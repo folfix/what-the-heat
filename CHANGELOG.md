@@ -2,6 +2,11 @@
 
 Each version is also a GitHub release with the same notes, which Home Assistant shows when it offers the update.
 
+## 0.22.1
+
+- **A change of the shared settings no longer switches the heat pump to its weather curve.** Saving them reloads them, and until now that handed the heat pump back to Heat/Cool for about a minute before taking it again. Now it stays in heat mode at its last water temperature, as on a restart, and control resumes within a minute.
+- The heat pump still gets its weather curve back in hand back mode, when the control switch goes off, after 30 minutes without any circuit to serve, and when the shared settings are disabled or deleted.
+
 ## 0.22.0
 
 - **The highest water temperature can be 40 °C.** It was 38 °C at most. The **Highest water temperature** in the shared settings still decides, and stays 38 °C until you raise it. The heat pump's own limits must allow it too: the gateway's climate and the pump's heating water limit (FSV) on its panel.

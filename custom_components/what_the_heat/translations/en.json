@@ -32,7 +32,7 @@
         "data_description": {
           "outdoor_entity": "Preferably in the shade. Each room learns how much more heat it needs when it is colder outside than usual.",
           "pv_entity": "The current power of a PV installation, preferably read locally. It tells each room how much sun there is, so that the room can learn what the sun does to it.",
-          "heat_pump_entity": "The heat pump's climate entity. While there are circuits, it is switched to heat mode and asked for the water the circuits need, and it goes back to auto mode, its own weather curve, when the integration stops or is handed back. Leave it empty to keep the heat pump on its own.",
+          "heat_pump_entity": "The heat pump's climate entity. While there are circuits, it is switched to heat mode and asked for the water the circuits need, and it goes back to auto mode, its own weather curve, when it is handed back, when control is switched off, or when these settings are disabled or deleted. A reload or a restart leaves it in heat mode. Leave it empty to keep the heat pump on its own.",
           "max_water_temperature": "Never exceeded, by the heat pump or by any circuit. It protects the floors. At most 40 °C, 38 °C unless set.",
           "buffer_top_entity": "The temperature at the top of the buffer. While the fireplace burns and the buffer is warm enough, the heat pump waits.",
           "buffer_top_offset": "The correction added to the buffer top sensor's reading to start from, for a sensor loose in its well or strapped on a pipe. It is then learned from the heat pump's water while the heat pump runs steadily at its target. Changing this value starts the learning over from it. Empty for none.",
@@ -152,7 +152,7 @@
         "data_description": {
           "outdoor_entity": "Preferably in the shade. Each room learns how much more heat it needs when it is colder outside than usual.",
           "pv_entity": "The current power of a PV installation, preferably read locally. It tells each room how much sun there is, so that the room can learn what the sun does to it.",
-          "heat_pump_entity": "The heat pump's climate entity. While there are circuits, it is switched to heat mode and asked for the water the circuits need, and it goes back to auto mode, its own weather curve, when the integration stops or is handed back. Leave it empty to keep the heat pump on its own.",
+          "heat_pump_entity": "The heat pump's climate entity. While there are circuits, it is switched to heat mode and asked for the water the circuits need, and it goes back to auto mode, its own weather curve, when it is handed back, when control is switched off, or when these settings are disabled or deleted. A reload or a restart leaves it in heat mode. Leave it empty to keep the heat pump on its own.",
           "max_water_temperature": "Never exceeded, by the heat pump or by any circuit. It protects the floors. At most 40 °C, 38 °C unless set.",
           "buffer_top_entity": "The temperature at the top of the buffer. While the fireplace burns and the buffer is warm enough, the heat pump waits.",
           "buffer_top_offset": "The correction added to the buffer top sensor's reading to start from, for a sensor loose in its well or strapped on a pipe. It is then learned from the heat pump's water while the heat pump runs steadily at its target. Changing this value starts the learning over from it. Empty for none.",
