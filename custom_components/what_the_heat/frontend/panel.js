@@ -384,12 +384,15 @@
         const look = SOURCE_STATUS[status] || ["", "–"];
         chip = `<span class="chip ${look[0]}">${look[1]}</span>`;
         const attributes = target.attributes;
-        const asked = this._number(source, "heat_pump_target");
+        const asked = this._number(source, "heat_pump_target", 1);
         items.push(this._figure(asked === null ? "–" : `${asked} °C`, mode === "observe" ? "Would ask of the heat pump" : "Asked of the heat pump"));
         if (attributes.buffer_top != null) items.push(this._figure(`${this._format(attributes.buffer_top, 1)} °C`, "Buffer top"));
         if (attributes.need != null) items.push(this._figure(`${this._format(attributes.need, 0)} °C`, "Warmest circuit"));
-        if (attributes.margin != null) items.push(this._figure(`${this._format(attributes.margin, 0)} K`, "Margin"));
+        if (attributes.margin != null) items.push(this._figure(`${this._format(attributes.margin, 1)} K`, "Margin"));
+        if (attributes.heat_pump_water != null) items.push(this._figure(`${this._format(attributes.heat_pump_water, 1)} °C`, "Leaving the heat pump"));
         if (attributes.hot_water) items.push(this._figure("Now", "Heating hot water"));
+        else if (attributes.defrost) items.push(this._figure("Now", "Defrosting"));
+        else if (attributes.disturbed) items.push(this._figure("Recovering", "After hot water or a defrost"));
         note = SOURCE_MODE_NOTES[mode] || "";
       }
       if (fire && !UNUSABLE.has(fire.state)) {

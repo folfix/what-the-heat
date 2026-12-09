@@ -32,11 +32,13 @@ from homeassistant.util import dt as dt_util
 from .const import (
     CONF_MAX_SETPOINT,
     CONF_MIN_SETPOINT,
+    CONF_RAISES_WATER,
     CONF_ROOMS,
     CONF_SETPOINT_ENTITY,
     CONF_SUPPLY_ENTITY,
     CONF_SWITCH_ENTITY,
     DEFAULT_MIN_SETPOINT,
+    DEFAULT_RAISES_WATER,
     DOMAIN,
     MAX_WATER_TEMPERATURE,
     SAVE_INTERVAL_S,
@@ -140,7 +142,9 @@ class CircuitCoordinator(DataUpdateCoordinator[CircuitData]):
             decision = data.step.decision
             if decision.status is not ZoneStatus.NORMAL or decision.temperature is None:
                 continue
-            demands.append(RoomDemand(entry.title, decision.duty, entry.runtime_data.runner.target - decision.temperature))
+            raises_water = bool(merged_config(entry).get(CONF_RAISES_WATER, DEFAULT_RAISES_WATER))
+            target = entry.runtime_data.runner.target
+            demands.append(RoomDemand(entry.title, decision.duty, target - decision.temperature, raises_water))
         return demands
 
     def _heating(self) -> list[bool | None]:
@@ -204,6 +208,7 @@ class CircuitCoordinator(DataUpdateCoordinator[CircuitData]):
             device_max=min(self._settings.max_water, device_max or MAX_WATER_TEMPERATURE),
             heating=self._heating(),
             switch_on=self._switch_on(),
+            disturbed=self._settings.heat_source_disturbed,
         )
         LOGGER.debug(
             "%s: mode=%s status=%s supply=%s water=%s actual=%s setpoint=%s highest=%s (%s) below=%s command=%s "

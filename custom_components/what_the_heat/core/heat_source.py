@@ -4,9 +4,12 @@ The circuits say which water temperature they need, and the heat pump is asked f
 highest of them plus a margin for the buffer and the mixing valves. While every circuit is
 switched off because no room heats, the heat pump is asked for its lowest temperature,
 which stops the compressor without switching the heat pump off. The margin learns from
-the circuits: it grows while one of them cannot reach its setpoint, and shrinks again while
-none falls short. While the fireplace burns and the buffer is already warm enough, the heat
-pump is asked for its lowest temperature, so that the fire does the work.
+the circuits: it grows while one of them cannot reach its setpoint although the heat pump
+delivers what it is asked for, and shrinks again while none falls short. Nothing is learned
+while the heat pump heats hot water or defrosts, nor while the buffer recovers afterwards.
+While the fireplace burns and the buffer is already warm enough, the heat pump is asked for
+its lowest temperature, so that the fire does the work. The temperature is asked to a tenth
+of a degree, so that the margin can settle close to the smallest that works.
 
 The temperature asked for never exceeds the highest allowed water temperature, which
 protects the floors. When there is nothing to control, or on hand back, the heat pump goes
@@ -32,14 +35,25 @@ class HeatSourceConfig:
     # The highest water temperature ever asked for. It protects the floors.
     max_water: float = 38.0
     min_water: float = 25.0
-    step: float = 1.0
+    # The water temperature is asked to this step.
+    target_step: float = 0.1
     margin: float = 3.0
     min_margin: float = 1.0
     max_margin: float = 8.0
-    # The margin grows by a step after a circuit has been short for this long, and shrinks
-    # by a step after none has been short for this long.
+    # The margin grows by margin_up after a circuit has been short for this long, and shrinks
+    # by margin_down after none has been short for this long: quickly up, for the rooms, and
+    # in small steps down, so that it settles close to the smallest margin that works.
+    margin_up: float = 1.0
+    margin_down: float = 0.5
     raise_margin_after_s: float = 30 * 60.0
-    lower_margin_after_s: float = 6 * 3600.0
+    lower_margin_after_s: float = 3600.0
+    # A shortfall counts against the margin only while the heat pump's own water is within
+    # this much of its target. Below that the heat pump itself is behind: starting, at its
+    # limit or recovering, and a larger margin would not help.
+    delivery_tolerance: float = 1.0
+    # After hot water or a defrost the buffer and the circuits need this long to recover,
+    # and the margin learns nothing meanwhile.
+    recovery_s: float = 30 * 60.0
     # The fire takes over once the buffer is this much warmer than the circuits need, and
     # after giving back it waits this long before it may take over again, so that the
     # compressor does not start and stop with every swing of the buffer.
@@ -94,6 +108,8 @@ class HeatPumpReading:
     hvac_modes: tuple[str, ...] = ()
     min_temp: float | None = None
     max_temp: float | None = None
+    current: float | None = None  # the water leaving the heat pump, as its climate reports it
+    target_step: float | None = None  # the step the climate shows its target in
 
 
 class HeatSourceCommandKind(Enum):
@@ -124,6 +140,8 @@ class HeatSourceStep:
     commands: tuple[HeatSourceCommand, ...]
     problems: frozenset[str]
     writes: int
+    # The heat pump is away heating hot water or defrosting, or the buffer recovers from it.
+    disturbed: bool = False
 
 
 class HeatSourceRunner:
@@ -150,6 +168,7 @@ class HeatSourceRunner:
         self._fire_hold = False
         self._fire_left_s: float | None = None
         self._idle_s = 0.0
+        self._recovered_s = 0.0  # until when the buffer recovers from hot water or a defrost
         self._last_command: HeatSourceCommand | None = None
         self._sent_s = 0.0
         self._failures = 0
@@ -207,13 +226,15 @@ class HeatSourceRunner:
         buffer_top: float | None = None,
         hot_water: bool | None = None,
         fire: bool | None = None,
+        defrost: bool | None = None,
     ) -> HeatSourceStep:
         """Advance by one step.
 
         `circuits` are the needs of the circuits, `buffer_top` the temperature at the top of
-        the buffer, `hot_water` whether the heat pump is heating domestic hot water, during
-        which the circuits may fall short without saying anything about the margin, and
-        `fire` whether the fireplace burns.
+        the buffer, `hot_water` whether the heat pump is heating domestic hot water and
+        `defrost` whether it defrosts, during which, and while the buffer recovers, the
+        circuits may fall short without saying anything about the margin, and `fire` whether
+        the fireplace burns.
         """
         config = self._config
         dt_s = 0.0 if self._last_step_s is None else max(0.0, now_s - self._last_step_s)
@@ -234,6 +255,10 @@ class HeatSourceRunner:
         short = any(circuit.below for circuit in circuits)
         low, high = self._limits(reading)
         handed_back = self._acting is Mode.HANDBACK or need is None
+        away = bool(hot_water) or bool(defrost)
+        if away:
+            self._recovered_s = now_s + config.recovery_s
+        disturbed = away or now_s < self._recovered_s
 
         self._update_fire(now_s, need, buffer_top, fire, handed_back)
         if circuits and not any(circuit.running for circuit in circuits):
@@ -245,8 +270,9 @@ class HeatSourceRunner:
         if not handed_back:
             assert need is not None
             target = low if self._fire_hold or idle else self._clamp(need + self._margin, low, high)
-            if self._acting is Mode.ACTIVE and not hot_water and not self._fire_hold and not idle:
-                self._learn_margin(short, target >= high - _TOLERANCE, step_s)
+            if self._acting is Mode.ACTIVE and not disturbed and not self._fire_hold and not idle:
+                delivering = reading.current is None or reading.current >= target - config.delivery_tolerance
+                self._learn_margin(short, target >= high - _TOLERANCE, delivering, step_s)
 
         if handed_back:
             status = HeatSourceStatus.HANDED_BACK
@@ -264,7 +290,7 @@ class HeatSourceRunner:
             self._drive(now_s, reading, target, commands)
         problems = frozenset({NOT_FOLLOWING}) if self._failures >= config.alert_after else frozenset()
         return HeatSourceStep(
-            self._acting, status, target, need, self._margin, tuple(commands), problems, self._writes
+            self._acting, status, target, need, self._margin, tuple(commands), problems, self._writes, disturbed
         )
 
     def _limits(self, reading: HeatPumpReading) -> tuple[float, float]:
@@ -275,26 +301,30 @@ class HeatSourceRunner:
         return min(low, config.max_water), max(min(low, config.max_water), high)
 
     def _clamp(self, value: float, low: float, high: float) -> float:
-        step = self._config.step
+        step = self._config.target_step
         # Rounded up, so that the margin is never cut short, and the limits rounded inwards.
-        return min(math.floor(high / step + 1e-9) * step, max(math.ceil(low / step - 1e-9) * step, math.ceil(value / step - 1e-9) * step))
+        rounded = min(math.floor(high / step + 1e-9) * step, max(math.ceil(low / step - 1e-9) * step, math.ceil(value / step - 1e-9) * step))
+        return round(rounded, 6)
 
-    def _learn_margin(self, short: bool, at_limit: bool, step_s: float) -> None:
+    def _learn_margin(self, short: bool, at_limit: bool, delivering: bool, step_s: float) -> None:
         config = self._config
         if short:
             self._lower_s = 0.0
             if at_limit:
                 self._raise_s = 0.0
                 return
+            # While the heat pump itself is behind its target, a larger margin would not help.
+            if not delivering:
+                return
             self._raise_s += step_s
             if self._raise_s >= config.raise_margin_after_s:
-                self._margin = min(config.max_margin, self._margin + config.step)
+                self._margin = round(min(config.max_margin, self._margin + config.margin_up), 6)
                 self._raise_s = 0.0
         else:
             self._raise_s = 0.0
             self._lower_s += step_s
             if self._lower_s >= config.lower_margin_after_s:
-                self._margin = max(config.min_margin, self._margin - config.step)
+                self._margin = round(max(config.min_margin, self._margin - config.margin_down), 6)
                 self._lower_s = 0.0
 
     def _update_fire(
@@ -332,11 +362,20 @@ class HeatSourceRunner:
         self._released = False
         if reading.hvac_mode != config.control_mode:
             self._send(now_s, HeatSourceCommand(HeatSourceCommandKind.SET_MODE, mode=config.control_mode), commands)
-        elif reading.target is None or abs(reading.target - target) >= _TOLERANCE:
-            self._send(now_s, HeatSourceCommand(HeatSourceCommandKind.SET_TEMPERATURE, temperature=target), commands)
-        else:
+            return
+        command = HeatSourceCommand(HeatSourceCommandKind.SET_TEMPERATURE, temperature=target)
+        exact = reading.target is not None and abs(reading.target - target) < _TOLERANCE
+        # A heat pump that keeps whole degrees reports the nearest one, which counts as followed.
+        tolerance = max(_TOLERANCE, (reading.target_step or 0.0) / 2 + 0.01)
+        followed = reading.target is not None and abs(reading.target - target) < tolerance
+        if command != self._last_command and not exact:
+            # A new temperature goes out at once.
+            self._send(now_s, command, commands)
+        elif followed:
             self._failures = 0
-            self._last_command = None
+        else:
+            # Not taken: sent again after a while, and counted.
+            self._send(now_s, command, commands)
 
     def _send(self, now_s: float, command: HeatSourceCommand, commands: list[HeatSourceCommand]) -> None:
         if command == self._last_command:

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 DOMAIN = "what_the_heat"
-VERSION = "0.16.1"
+VERSION = "0.17.0"
 PLATFORMS = ["binary_sensor", "button", "climate", "number", "select", "sensor", "switch"]
 # A circuit has fewer entities than a room, and the shared settings add the control switch.
 CIRCUIT_PLATFORMS = ["binary_sensor", "select", "sensor"]
@@ -16,6 +16,8 @@ SHARED_DEVICE_NAME = "What the Heat"
 CONF_THERMOSTAT = "thermostat"
 CONF_TARGET = "target"
 CONF_PHASE_OFFSET = "phase_offset"
+# Off: the room's shortfall never makes its circuit's water warmer, nor holds it up.
+CONF_RAISES_WATER = "raises_water"
 # The thermostat's presets that open and close the valve, and the entities holding their temperatures.
 CONF_OPEN_PRESET = "open_preset"
 CONF_CLOSED_PRESET = "closed_preset"
@@ -35,6 +37,7 @@ CONF_REPORT_ENTITIES = "report_entities"
 CONF_BUFFER_ENTITY = "buffer_top_entity"
 CONF_HEAT_PUMP_ENTITY = "heat_pump_entity"
 CONF_HOT_WATER_ENTITY = "hot_water_entity"
+CONF_DEFROST_ENTITY = "defrost_entity"
 CONF_FIREPLACE_ENTITY = "fireplace_entity"
 CONF_FIREPLACE_PUMP_ENTITY = "fireplace_pump_entity"
 CONF_MAX_WATER = "max_water_temperature"
@@ -54,6 +57,7 @@ SHARED_ENTITY_KEYS = (
     CONF_BUFFER_ENTITY,
     CONF_HEAT_PUMP_ENTITY,
     CONF_HOT_WATER_ENTITY,
+    CONF_DEFROST_ENTITY,
     CONF_FIREPLACE_ENTITY,
     CONF_FIREPLACE_PUMP_ENTITY,
 )
@@ -65,6 +69,7 @@ LEGACY_SETTINGS = ("buffer_entity", "buffer_fallback", CONF_OUTDOOR_ENTITY)
 
 DEFAULT_TARGET = 21.0
 DEFAULT_PHASE_OFFSET = 0
+DEFAULT_RAISES_WATER = True
 
 MIN_TARGET = 5.0
 MAX_TARGET = 30.0

@@ -14,6 +14,7 @@ from homeassistant.const import ATTR_SUPPORTED_FEATURES, CONF_NAME, UnitOfTemper
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.selector import (
+    BooleanSelector,
     EntitySelector,
     EntitySelectorConfig,
     NumberSelector,
@@ -29,6 +30,7 @@ from .const import (
     CONF_BUFFER_ENTITY,
     CONF_CLOSED_PRESET,
     CONF_CLOSED_PRESET_ENTITY,
+    CONF_DEFROST_ENTITY,
     CONF_FIREPLACE_ENTITY,
     CONF_FIREPLACE_PUMP_ENTITY,
     CONF_HEAT_PUMP_ENTITY,
@@ -42,6 +44,7 @@ from .const import (
     CONF_OUTDOOR_ENTITY,
     CONF_PHASE_OFFSET,
     CONF_PV_ENTITY,
+    CONF_RAISES_WATER,
     CONF_REPORT_ENTITIES,
     CONF_ROOMS,
     CONF_SETPOINT_ENTITY,
@@ -53,6 +56,7 @@ from .const import (
     DEFAULT_MIN_SETPOINT,
     DEFAULT_OPEN_PRESET,
     DEFAULT_PHASE_OFFSET,
+    DEFAULT_RAISES_WATER,
     DEFAULT_TARGET,
     DOMAIN,
     KIND_CIRCUIT,
@@ -93,6 +97,7 @@ SHARED_SCHEMA = vol.Schema(
         vol.Optional(CONF_MAX_WATER, default=MAX_WATER_TEMPERATURE): _water(),
         vol.Optional(CONF_BUFFER_ENTITY): _TEMPERATURE_SENSOR,
         vol.Optional(CONF_HOT_WATER_ENTITY): EntitySelector(EntitySelectorConfig(domain=["sensor", BINARY_SENSOR_DOMAIN])),
+        vol.Optional(CONF_DEFROST_ENTITY): EntitySelector(EntitySelectorConfig(domain=BINARY_SENSOR_DOMAIN)),
         vol.Optional(CONF_FIREPLACE_ENTITY): _TEMPERATURE_SENSOR,
         vol.Optional(CONF_FIREPLACE_PUMP_ENTITY): EntitySelector(
             EntitySelectorConfig(domain=[BINARY_SENSOR_DOMAIN, "switch"])
@@ -110,6 +115,7 @@ ROOM_FIELDS = {
             unit_of_measurement=UnitOfTime.MINUTES,
         )
     ),
+    vol.Required(CONF_RAISES_WATER, default=DEFAULT_RAISES_WATER): BooleanSelector(),
 }
 USER_SCHEMA = vol.Schema(
     {

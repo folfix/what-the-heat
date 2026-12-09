@@ -13,10 +13,12 @@ from typing import TYPE_CHECKING, Any
 
 from homeassistant.components import persistent_notification
 from homeassistant.components.climate import (
+    ATTR_CURRENT_TEMPERATURE,
     ATTR_HVAC_MODE,
     ATTR_HVAC_MODES,
     ATTR_MAX_TEMP,
     ATTR_MIN_TEMP,
+    ATTR_TARGET_TEMP_STEP,
     SERVICE_SET_HVAC_MODE,
     SERVICE_SET_TEMPERATURE,
 )
@@ -63,6 +65,7 @@ class HouseData:
     fire_pump: bool | None
     buffer_top: float | None
     hot_water: bool | None
+    defrost: bool | None = None
 
 
 def read_heat_pump(hass: HomeAssistant, entity_id: str) -> HeatPumpReading:
@@ -77,6 +80,8 @@ def read_heat_pump(hass: HomeAssistant, entity_id: str) -> HeatPumpReading:
         hvac_modes=tuple(str(mode) for mode in attributes.get(ATTR_HVAC_MODES) or ()),
         min_temp=_number(attributes.get(ATTR_MIN_TEMP)),
         max_temp=_number(attributes.get(ATTR_MAX_TEMP)),
+        current=_number(attributes.get(ATTR_CURRENT_TEMPERATURE)),
+        target_step=_number(attributes.get(ATTR_TARGET_TEMP_STEP)),
     )
 
 
@@ -144,13 +149,15 @@ class HouseCoordinator(DataUpdateCoordinator[HouseData]):
         buffer_top = read_number(self.hass, settings.buffer_entity)
         hot_water_state = available_state(self.hass, settings.hot_water_entity)
         hot_water = None if hot_water_state is None else hot_water_state.state in HOT_WATER_STATES
+        defrost = self._read_on(settings.defrost_entity)
         step = reading = None
         self.runner.set_suspended(not settings.enabled)
         if settings.heat_pump_entity is not None:
             reading = read_heat_pump(self.hass, settings.heat_pump_entity)
-            step = self.runner.step(now_s, self._needs(), reading, buffer_top, hot_water, fire)
+            step = self.runner.step(now_s, self._needs(), reading, buffer_top, hot_water, fire, defrost)
             LOGGER.debug(
-                "heat source: mode=%s status=%s need=%s margin=%s target=%s pump=%s/%s buffer=%s hot_water=%s fire=%s commands=%d",
+                "heat source: mode=%s status=%s need=%s margin=%s target=%s pump=%s/%s water=%s buffer=%s "
+                "hot_water=%s defrost=%s disturbed=%s fire=%s commands=%d",
                 step.mode.value,
                 step.status.value,
                 step.need,
@@ -158,8 +165,11 @@ class HouseCoordinator(DataUpdateCoordinator[HouseData]):
                 step.target,
                 reading.hvac_mode,
                 reading.target,
+                reading.current,
                 buffer_top,
                 hot_water,
+                defrost,
+                step.disturbed,
                 fire,
                 len(step.commands),
             )
@@ -172,7 +182,9 @@ class HouseCoordinator(DataUpdateCoordinator[HouseData]):
             if now_s - self._last_save_s >= SAVE_INTERVAL_S:
                 self._last_save_s = now_s
                 self._store.async_delay_save(self.snapshot, 1)
-        return HouseData(step, reading, fire, jacket, fire_pump, buffer_top, hot_water)
+        # The circuits hold their timers while the heat pump is away or the buffer recovers.
+        settings.heat_source_disturbed = step is not None and step.disturbed
+        return HouseData(step, reading, fire, jacket, fire_pump, buffer_top, hot_water, defrost)
 
     def _schedule_follow_up(self) -> None:
         if self._follow_up is not None:

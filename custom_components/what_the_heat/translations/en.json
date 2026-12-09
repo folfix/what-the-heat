@@ -22,6 +22,7 @@
           "max_water_temperature": "Highest water temperature",
           "buffer_top_entity": "Buffer top temperature sensor",
           "hot_water_entity": "Hot water heating sensor",
+          "defrost_entity": "Heat pump defrost sensor",
           "fireplace_entity": "Fireplace water jacket temperature sensor",
           "fireplace_pump_entity": "Fireplace pump",
           "report_entities": "Other entities in the full report"
@@ -32,7 +33,8 @@
           "heat_pump_entity": "The heat pump's climate entity. While there are circuits, it is switched to heat mode and asked for the water the circuits need, and it goes back to auto mode, its own weather curve, when the integration stops or is handed back. Leave it empty to keep the heat pump on its own.",
           "max_water_temperature": "Never exceeded, by the heat pump or by any circuit. It protects the floors. At most 38 °C.",
           "buffer_top_entity": "The temperature at the top of the buffer. While the fireplace burns and the buffer is warm enough, the heat pump waits.",
-          "hot_water_entity": "On, or tank for a three-way valve sensor, while the heat pump heats domestic hot water. The circuits may fall short then, which is not held against the margin.",
+          "hot_water_entity": "On, or tank for a three-way valve sensor, while the heat pump heats domestic hot water. The circuits may fall short then and for 30 minutes after, which says nothing about the margin or the circuits' setpoints.",
+          "defrost_entity": "On while the heat pump defrosts. Like hot water heating, a defrost sends cold water into the buffer for a while: the circuits may fall short then and for 30 minutes after, which says nothing about the margin or the circuits' setpoints.",
           "fireplace_entity": "A fireplace with a water jacket. A quickly warming jacket means a fire has been lit.",
           "fireplace_pump_entity": "On while the pump carries heat from the fireplace to the buffer.",
           "report_entities": "Not used for control. Their history goes into the full report, to explain what the rooms do: window sensors, a second thermometer, the power of a computer in a room or anything else."
@@ -52,10 +54,12 @@
           "name": "Room name",
           "thermostat": "Thermostat",
           "target": "Target temperature",
-          "phase_offset": "Delay of the first cycle"
+          "phase_offset": "Delay of the first cycle",
+          "raises_water": "Raises the circuit's water"
         },
         "data_description": {
-          "phase_offset": "Set different values for different rooms, so that they do not all open together."
+          "phase_offset": "Set different values for different rooms, so that they do not all open together.",
+          "raises_water": "Off for rooms such as a bathroom, whose shortfall should not decide the water of the whole floor. The room still gets all the opening it asks for, but it neither makes the circuit's water warmer nor holds it up. On a circuit whose rooms are all off, every room counts."
         }
       },
       "circuit": {
@@ -103,6 +107,7 @@
         "title": "Room settings",
         "data": {
           "phase_offset": "Delay of the first cycle",
+          "raises_water": "Raises the circuit's water",
           "open_preset_entity": "Temperature of the open preset",
           "closed_preset_entity": "Temperature of the closed preset",
           "open_preset": "Preset that opens the valve",
@@ -110,6 +115,7 @@
         },
         "data_description": {
           "phase_offset": "Set different values for different rooms, so that they do not all open together.",
+          "raises_water": "Off for rooms such as a bathroom, whose shortfall should not decide the water of the whole floor. The room still gets all the opening it asks for, but it neither makes the circuit's water warmer nor holds it up. On a circuit whose rooms are all off, every room counts.",
           "open_preset_entity": "With both temperature entities set, the valve is opened and closed by switching presets, and their temperatures are kept at the target plus and minus 3 °C. A setpoint set on the thermostat takes it out of the preset, and becomes the room's target. Leave both empty to use the setpoint instead.",
           "closed_preset_entity": "Found by itself for a Meross thermostat: its sleep preset.",
           "open_preset": "The thermostat's name for it, such as comfort.",
@@ -126,6 +132,7 @@
           "max_water_temperature": "Highest water temperature",
           "buffer_top_entity": "Buffer top temperature sensor",
           "hot_water_entity": "Hot water heating sensor",
+          "defrost_entity": "Heat pump defrost sensor",
           "fireplace_entity": "Fireplace water jacket temperature sensor",
           "fireplace_pump_entity": "Fireplace pump",
           "report_entities": "Other entities in the full report"
@@ -136,7 +143,8 @@
           "heat_pump_entity": "The heat pump's climate entity. While there are circuits, it is switched to heat mode and asked for the water the circuits need, and it goes back to auto mode, its own weather curve, when the integration stops or is handed back. Leave it empty to keep the heat pump on its own.",
           "max_water_temperature": "Never exceeded, by the heat pump or by any circuit. It protects the floors. At most 38 °C.",
           "buffer_top_entity": "The temperature at the top of the buffer. While the fireplace burns and the buffer is warm enough, the heat pump waits.",
-          "hot_water_entity": "On, or tank for a three-way valve sensor, while the heat pump heats domestic hot water. The circuits may fall short then, which is not held against the margin.",
+          "hot_water_entity": "On, or tank for a three-way valve sensor, while the heat pump heats domestic hot water. The circuits may fall short then and for 30 minutes after, which says nothing about the margin or the circuits' setpoints.",
+          "defrost_entity": "On while the heat pump defrosts. Like hot water heating, a defrost sends cold water into the buffer for a while: the circuits may fall short then and for 30 minutes after, which says nothing about the margin or the circuits' setpoints.",
           "fireplace_entity": "A fireplace with a water jacket. A quickly warming jacket means a fire has been lit.",
           "fireplace_pump_entity": "On while the pump carries heat from the fireplace to the buffer.",
           "report_entities": "Not used for control. Their history goes into the full report, to explain what the rooms do: window sensors, a second thermometer, the power of a computer in a room or anything else."

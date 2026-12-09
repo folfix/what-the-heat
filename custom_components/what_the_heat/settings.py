@@ -22,6 +22,7 @@ from homeassistant.helpers.storage import Store
 
 from .const import (
     CONF_BUFFER_ENTITY,
+    CONF_DEFROST_ENTITY,
     CONF_FIREPLACE_ENTITY,
     CONF_FIREPLACE_PUMP_ENTITY,
     CONF_HEAT_PUMP_ENTITY,
@@ -65,6 +66,7 @@ class GlobalSettings:
         self.buffer_entity: str | None = None
         self.heat_pump_entity: str | None = None
         self.hot_water_entity: str | None = None
+        self.defrost_entity: str | None = None
         self.fireplace_entity: str | None = None
         self.fireplace_pump_entity: str | None = None
         self.max_water = MAX_WATER_TEMPERATURE
@@ -72,6 +74,9 @@ class GlobalSettings:
         self.fire = FireDetector()
         # The control switch. Off, nothing is written or watched.
         self.enabled = True
+        # Updated every minute by the heat source: the heat pump is away heating hot water or
+        # defrosting, or the buffer recovers from it, so the circuits hold their timers.
+        self.heat_source_disturbed = False
         self._sun = SunSignal()
         self._sun_entity: str | None = None  # the PV sensor whose full sun the signal holds
         self._last_save_s: float | None = None
@@ -93,6 +98,7 @@ class GlobalSettings:
         self.buffer_entity = options.get(CONF_BUFFER_ENTITY) or None
         self.heat_pump_entity = options.get(CONF_HEAT_PUMP_ENTITY) or None
         self.hot_water_entity = options.get(CONF_HOT_WATER_ENTITY) or None
+        self.defrost_entity = options.get(CONF_DEFROST_ENTITY) or None
         self.fireplace_entity = options.get(CONF_FIREPLACE_ENTITY) or None
         self.fireplace_pump_entity = options.get(CONF_FIREPLACE_PUMP_ENTITY) or None
         # The setting can lower the highest water temperature, never raise it.
@@ -157,6 +163,7 @@ class GlobalSettings:
             CONF_BUFFER_ENTITY: self.buffer_entity,
             CONF_HEAT_PUMP_ENTITY: self.heat_pump_entity,
             CONF_HOT_WATER_ENTITY: self.hot_water_entity,
+            CONF_DEFROST_ENTITY: self.defrost_entity,
             CONF_FIREPLACE_ENTITY: self.fireplace_entity,
             CONF_FIREPLACE_PUMP_ENTITY: self.fireplace_pump_entity,
             CONF_MAX_WATER: self.max_water,

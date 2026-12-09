@@ -17,13 +17,22 @@ FINE = RoomDemand("fine", 80.0, 0.0)
 LIGHT = RoomDemand("light", 40.0, -0.1)
 
 
-def run(circuit: CircuitRunner, rooms, hours: float, supply=None, actual=32.0, start_s: float = 0.0, follow: bool = True):
+def run(
+    circuit: CircuitRunner,
+    rooms,
+    hours: float,
+    supply=None,
+    actual=32.0,
+    start_s: float = 0.0,
+    follow: bool = True,
+    disturbed: bool = False,
+):
     """Run the circuit for a while, the valve taking each command at once when `follow` is set."""
     step = None
     minutes = int(hours * 60)
     for minute in range(minutes + 1):
         now_s = start_s + minute * MINUTE
-        step = circuit.step(now_s, rooms, actual if supply is None else supply, actual)
+        step = circuit.step(now_s, rooms, actual if supply is None else supply, actual, disturbed=disturbed)
         if step.command is not None and follow:
             actual = step.command
     return step, actual
@@ -45,6 +54,32 @@ class CircuitTest(unittest.TestCase):
         self.assertEqual(actual, 33.0)
         self.assertEqual(step.neediest, "cold")
         self.assertEqual(step.highest_duty, 100.0)
+
+    def test_a_room_that_does_not_raise_the_water_neither_warms_it_nor_holds_it_up(self) -> None:
+        bathroom = RoomDemand("bathroom", 100.0, 0.5, raises_water=False)
+        step, actual = run(CircuitRunner(), [bathroom, LIGHT], 2.0)
+        self.assertEqual(step.setpoint, 32.0)
+        self.assertEqual(step.neediest, "light")
+        step, actual = run(CircuitRunner(), [bathroom, LIGHT], 3.1)
+        self.assertEqual(step.setpoint, 31.0)
+        self.assertEqual(actual, 31.0)
+
+    def test_when_no_room_may_raise_the_water_every_room_counts(self) -> None:
+        bathroom = RoomDemand("bathroom", 100.0, 0.5, raises_water=False)
+        step, _ = run(CircuitRunner(), [bathroom], 1.1)
+        self.assertEqual(step.setpoint, 33.0)
+
+    def test_while_the_heat_pump_is_away_nothing_is_learned(self) -> None:
+        circuit = CircuitRunner()
+        # A room falling behind while the heat pump heats hot water does not raise the water.
+        step, actual = run(circuit, [COLD], 1.5, disturbed=True)
+        self.assertEqual(step.setpoint, 32.0)
+        step, actual = run(circuit, [COLD], 1.1, actual=actual, start_s=1.6 * HOUR)
+        self.assertEqual(step.setpoint, 33.0)
+        # Cold water from a defrost does not make the circuit short.
+        step, _ = run(CircuitRunner(), [FINE], 1.0, supply=28.0, disturbed=True)
+        self.assertFalse(step.below)
+        self.assertEqual(step.status, CircuitStatus.NORMAL)
 
     def test_a_full_room_at_its_target_is_left_alone(self) -> None:
         step, _ = run(CircuitRunner(), [RoomDemand("full", 100.0, 0.1)], 4.0)

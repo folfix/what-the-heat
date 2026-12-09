@@ -259,6 +259,9 @@ def _heat_pump_attributes(data: HouseData) -> dict[str, Any]:
         "margin": None if step is None else step.margin,
         "buffer_top": data.buffer_top,
         "hot_water": data.hot_water,
+        "defrost": data.defrost,
+        "disturbed": None if step is None else step.disturbed,
+        "heat_pump_water": None if reading is None else reading.current,
         "heat_pump_mode": None if reading is None else reading.hvac_mode,
         "heat_pump_setpoint": None if reading is None else reading.target,
     }
@@ -270,7 +273,7 @@ HOUSE_SENSORS = (
         device_class=SensorDeviceClass.TEMPERATURE,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         state_class=SensorStateClass.MEASUREMENT,
-        suggested_display_precision=0,
+        suggested_display_precision=1,
         value=lambda data: None if data.step is None else data.step.target,
         attributes=_heat_pump_attributes,
     ),

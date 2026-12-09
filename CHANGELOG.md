@@ -2,6 +2,21 @@
 
 Each version is also a GitHub release with the same notes, which Home Assistant shows when it offers the update.
 
+## 0.17.0
+
+- **Rooms that do not raise the water.** A room has a new setting, **Raises the circuit's water**, under Configure. Switched off, the room still gets all the opening it asks for. But its shortfall no longer makes its circuit's water warmer, and no longer keeps that water from coming down.
+  - It is meant for bathrooms and toilets. From 4 to 9 December one bathroom stood fully open for whole nights and kept its floor, and with it the heat pump, at the highest water.
+  - If no room on a circuit may raise the water, all of them do.
+- **The heat pump's water in tenths of a degree.** The heat source asks for the warmest circuit plus the margin, rounded up to 0.1 °C instead of a whole degree.
+  - A heat pump whose climate keeps only whole degrees counts as following when it shows the nearest one, so it is not asked again and again.
+- **A margin that settles lower.** The margin still grows by 1 K after a circuit has been short for 30 minutes, and it still never goes below 1 K.
+  - It now shrinks by 0.5 K every hour without a shortfall, instead of 1 K every 6 hours.
+  - A shortfall counts only while the heat pump's own water is within 1 K of what it was asked for. When the heat pump itself is behind, a larger margin would not help.
+- **Hot water and defrosts teach nothing.** The shared settings have a new **Heat pump defrost sensor**.
+  - While the heat pump heats hot water or defrosts, and for 30 minutes after, neither the margin nor the circuits' setpoints learn from circuits falling short.
+- **More shown.** The heat pump water sensor shows the water leaving the heat pump, any defrost, and whether the buffer is still recovering. The sidebar page and the full report show them too.
+- **After updating:** switch **Raises the circuit's water** off with Configure on each bathroom and toilet, and choose the defrost sensor in the shared settings.
+
 ## 0.16.1
 
 - The heat source also hands the heat pump back to its weather curve when its climate entity calls that mode `heat_cool` instead of `auto`. The ESPHome Samsung NASA climate does that for Samsung's Auto mode. Before, such a heat pump was left in heat mode at its last water temperature. A heat pump that offers neither mode is still left as it is.

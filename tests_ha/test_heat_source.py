@@ -8,6 +8,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry, async_
 
 from custom_components.what_the_heat.const import (
     CONF_BUFFER_ENTITY,
+    CONF_DEFROST_ENTITY,
     CONF_FIREPLACE_ENTITY,
     CONF_FIREPLACE_PUMP_ENTITY,
     CONF_HEAT_PUMP_ENTITY,
@@ -16,6 +17,7 @@ from custom_components.what_the_heat.const import (
     CONF_MAX_SETPOINT,
     CONF_MAX_WATER,
     CONF_MIN_SETPOINT,
+    CONF_RAISES_WATER,
     CONF_ROOMS,
     CONF_SETPOINT_ENTITY,
     CONF_SUPPLY_ENTITY,
@@ -44,6 +46,7 @@ BUFFER = "sensor.buffer_top"
 HOT_WATER = "sensor.three_way_valve"
 JACKET = "sensor.fireplace_jacket"
 FIRE_PUMP = "binary_sensor.fireplace_pump"
+DEFROST = "binary_sensor.heat_pump_defrost"
 CIRCUIT_SETPOINT = "sensor.basement_requested_setpoint"
 CIRCUIT_WATER = "sensor.basement_water_temperature"
 CIRCUIT_MODE = "select.basement_mode"
@@ -631,3 +634,36 @@ async def test_a_room_counts_its_open_time_by_the_water_arriving_now(hass: HomeA
     decision = room.runtime_data.data.step.decision
     assert decision.credit < 1.0
     assert room.runtime_data.data.water > 31.0
+
+
+async def test_a_defrost_holds_the_learning_of_the_heat_source_and_the_circuits(hass: HomeAssistant, climate_calls) -> None:
+    set_valve(hass)
+    set_heat_pump(hass, "heat", 35)
+    hass.states.async_set(DEFROST, "on")
+    settings = await add_settings(hass, **{CONF_HEAT_PUMP_ENTITY: HEAT_PUMP, CONF_DEFROST_ENTITY: DEFROST})
+    circuit = await add_circuit(hass, [])
+    await tick(hass, settings)
+    target = hass.states.get(TARGET)
+    assert target.attributes["defrost"] is True
+    assert target.attributes["disturbed"] is True
+    assert target.attributes["heat_pump_water"] == 33.0
+    assert circuit.runtime_data._settings.heat_source_disturbed is True
+    hass.states.async_set(DEFROST, "off")
+    await tick(hass, settings)
+    # The buffer gets half an hour to recover.
+    assert hass.states.get(TARGET).attributes["disturbed"] is True
+
+
+async def test_a_room_may_be_left_out_of_the_circuits_water(hass: HomeAssistant) -> None:
+    set_thermostat(hass)
+    set_valve(hass)
+    await add_settings(hass)
+    bathroom = await add_room(hass, "Bathroom", **{CONF_RAISES_WATER: False})
+    set_thermostat(hass, entity_id="climate.second")
+    room = await add_room(hass, "Second", "climate.second")
+    circuit = await add_circuit(hass, [bathroom.entry_id, room.entry_id])
+    await tick(hass, bathroom)
+    await tick(hass, room)
+    demands = {demand.name: demand.raises_water for demand in circuit.runtime_data._demands()}
+    assert demands == {"Bathroom": False, "Second": True}
+

@@ -73,7 +73,7 @@ OWN_ATTRIBUTES = {
     "circuit_setpoint": ("valve_setpoint", "highest_duty", "neediest_room"),
     "circuit_water": ("measured",),
     "circuit_status": ("wants_on",),
-    "heat_pump_target": ("need", "margin", "buffer_top", "hot_water"),
+    "heat_pump_target": ("need", "margin", "buffer_top", "hot_water", "defrost", "disturbed", "heat_pump_water"),
     "fire": ("jacket_temperature", "pump"),
 }
 HEAT_PUMP_ATTRIBUTES = ("temperature", "current_temperature")
@@ -129,6 +129,7 @@ async def async_build_report(hass: HomeAssistant, days: int = DEFAULT_DAYS) -> d
         settings.pv_entity,
         settings.buffer_entity,
         settings.hot_water_entity,
+        settings.defrost_entity,
         settings.fireplace_entity,
         settings.fireplace_pump_entity,
         *settings.report_entities,

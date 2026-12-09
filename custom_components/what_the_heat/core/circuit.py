@@ -1,7 +1,10 @@
 """One floor circuit: a mixing valve that sets the water temperature for all rooms on it.
 
 The circuit looks for the lowest water temperature at which its neediest room still keeps
-up, so that the loops stay open for long at low water. The rooms on it get the water the
+up, so that the loops stay open for long at low water. A room may be left out of that, such
+as a bathroom whose shortfall should not decide the water of the whole floor. While the heat
+pump is away heating hot water or defrosting, nothing is learned from the water or the rooms.
+The rooms on it get the water the
 circuit measures, which scales their open time. While no room on it heats, the circuit is
 switched off, so that its pump does not run against closed loops.
 """
@@ -26,6 +29,10 @@ class RoomDemand:
     name: str
     duty: float  # percent of the time the room wants its valve open
     error: float  # the target minus the room temperature, in kelvin
+    # False for a room, such as a bathroom, whose shortfall should not decide the water of
+    # the whole floor: it still gets all the opening it asks for, but neither raises the
+    # circuit's water nor holds it up.
+    raises_water: bool = True
 
 
 @dataclass(frozen=True)
@@ -204,6 +211,7 @@ class CircuitRunner:
         device_max: float | None = None,
         heating: list[bool | None] | None = None,
         switch_on: bool | None = None,
+        disturbed: bool = False,
     ) -> CircuitStep:
         """Advance by one step.
 
@@ -211,7 +219,9 @@ class CircuitRunner:
         the measured water going into the floor and `actual` the mixing valve's setpoint as
         it reports it, each None while unknown. `heating` holds whether each room's
         thermostat heats, and `switch_on` whether the circuit is switched on, None without a
-        switch.
+        switch. `disturbed` is True while the heat pump is away heating hot water or
+        defrosting, or recovering from it: the water and the rooms then say nothing about the
+        setpoint, so the timers that raise it and that find it out of reach stand still.
         """
         config = self._config
         dt_s = 0.0 if self._last_step_s is None else max(0.0, now_s - self._last_step_s)
@@ -240,15 +250,19 @@ class CircuitRunner:
         water = self._water.value if fresh else (actual if actual is not None else self._setpoint)
         reference = actual if actual is not None else self._setpoint
         if not held and fresh and reference is not None and water is not None and water < reference - config.below_margin:
-            self._below_s += step_s
+            # While the heat pump is away, falling short says nothing about the source.
+            if not disturbed:
+                self._below_s += step_s
         else:
             self._below_s = 0.0
         below = self._below_s >= config.below_after_s
 
-        highest = max((room.duty for room in rooms), default=None)
-        neediest = max(rooms, key=lambda room: room.duty).name if rooms else None
+        # The rooms that decide the water. If none may, all do, so the circuit never freezes.
+        deciding = [room for room in rooms if room.raises_water] or rooms
+        highest = max((room.duty for room in deciding), default=None)
+        neediest = max(deciding, key=lambda room: room.duty).name if deciding else None
         if self._acting is not Mode.HANDBACK and self._setpoint is not None:
-            self._adjust(rooms, highest, below, step_s, low, high)
+            self._adjust(deciding, highest, below, step_s, low, high, disturbed)
 
         command = None
         if self._acting is Mode.ACTIVE and self._setpoint is not None and actual is not None:
@@ -309,7 +323,14 @@ class CircuitRunner:
         return wanted
 
     def _adjust(
-        self, rooms: list[RoomDemand], highest: float | None, below: bool, step_s: float, low: float, high: float
+        self,
+        rooms: list[RoomDemand],
+        highest: float | None,
+        below: bool,
+        step_s: float,
+        low: float,
+        high: float,
+        disturbed: bool = False,
     ) -> None:
         config = self._config
         setpoint = self._setpoint
@@ -317,7 +338,9 @@ class CircuitRunner:
         wants_more = any(room.duty >= config.raise_duty and room.error >= config.raise_error for room in rooms)
         wants_less = highest is not None and highest < config.lower_duty
         if wants_more and not below and setpoint + config.step <= high + _TOLERANCE:
-            self._raise_s += step_s
+            # A room falling behind while the heat pump is away is not short of warmer water.
+            if not disturbed:
+                self._raise_s += step_s
             if self._raise_s >= config.raise_after_s:
                 self._setpoint = setpoint + config.step
                 self._raise_s = 0.0

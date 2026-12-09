@@ -16,26 +16,45 @@ HOUR = 3600.0
 MODES = ("off", "auto", "cool", "heat")
 
 
-def pump(mode: str = "heat", target: float | None = 35.0) -> HeatPumpReading:
-    return HeatPumpReading(hvac_mode=mode, target=target if mode == "heat" else None, hvac_modes=MODES, min_temp=25.0, max_temp=55.0)
+def pump(
+    mode: str = "heat", target: float | None = 35.0, current: float | None = None, target_step: float | None = None
+) -> HeatPumpReading:
+    return HeatPumpReading(
+        hvac_mode=mode,
+        target=target if mode == "heat" else None,
+        hvac_modes=MODES,
+        min_temp=25.0,
+        max_temp=55.0,
+        current=current,
+        target_step=target_step,
+    )
 
 
 class HeatPump:
-    """A heat pump entity that takes every command."""
+    """A heat pump entity that takes every command.
 
-    def __init__(self, mode: str = "auto", target: float | None = None) -> None:
+    `behind` keeps its own water that much below its target, and `whole_degrees` makes it
+    keep only whole degrees, as some climates do.
+    """
+
+    def __init__(
+        self, mode: str = "auto", target: float | None = None, behind: float | None = None, whole_degrees: bool = False
+    ) -> None:
         self.mode = mode
         self.target = target
+        self.behind = behind
+        self.whole_degrees = whole_degrees
 
     def reading(self) -> HeatPumpReading:
-        return pump(self.mode, self.target)
+        current = None if self.behind is None or self.target is None else self.target - self.behind
+        return pump(self.mode, self.target, current, 1.0 if self.whole_degrees else None)
 
     def apply(self, commands) -> None:
         for command in commands:
             if command.kind is HeatSourceCommandKind.SET_MODE:
                 self.mode = command.mode
             else:
-                self.target = command.temperature
+                self.target = float(round(command.temperature)) if self.whole_degrees else command.temperature
 
 
 def run(runner: HeatSourceRunner, device: HeatPump, needs, hours: float, start_s: float = 0.0, **inputs):
@@ -70,17 +89,60 @@ class HeatSourceTest(unittest.TestCase):
         self.assertEqual(step.margin, 4.0)
         self.assertEqual(device.target, 36.0)
 
-    def test_no_short_circuit_for_hours_shrinks_the_margin_to_its_minimum(self) -> None:
+    def test_no_short_circuit_shrinks_the_margin_by_half_a_degree_an_hour_to_its_minimum(self) -> None:
         device = HeatPump()
-        step = run(HeatSourceRunner(), device, [CircuitNeed(32.0, False)], 6.1)
+        step = run(HeatSourceRunner(), device, [CircuitNeed(32.0, False)], 1.1)
+        self.assertEqual(step.margin, 2.5)
+        self.assertEqual(device.target, 34.5)
+        step = run(HeatSourceRunner(), device, [CircuitNeed(32.0, False)], 2.1)
         self.assertEqual(step.margin, 2.0)
         step = run(HeatSourceRunner(margin=1.0), device, [CircuitNeed(32.0, False)], 13.0)
         self.assertEqual(step.margin, 1.0)
         self.assertEqual(device.target, 33.0)
 
+    def test_the_water_is_asked_to_a_tenth_of_a_degree(self) -> None:
+        device = HeatPump()
+        run(HeatSourceRunner(margin=1.5), device, [CircuitNeed(31.3, False)], 0.1)
+        self.assertEqual(device.target, 32.8)
+
     def test_hot_water_heating_teaches_nothing(self) -> None:
         step = run(HeatSourceRunner(), HeatPump(), [CircuitNeed(32.0, True)], 2.0, hot_water=True)
         self.assertEqual(step.margin, 3.0)
+        self.assertTrue(step.disturbed)
+
+    def test_a_defrost_teaches_nothing_and_the_buffer_gets_time_to_recover(self) -> None:
+        device = HeatPump()
+        runner = HeatSourceRunner()
+        short = [CircuitNeed(32.0, True)]
+        step = run(runner, device, short, 0.5, defrost=True)
+        self.assertEqual(step.margin, 3.0)
+        # Half an hour after the defrost the circuits may still be short.
+        step = run(runner, device, short, 0.45, start_s=0.52 * HOUR, defrost=False)
+        self.assertTrue(step.disturbed)
+        self.assertEqual(step.margin, 3.0)
+        step = run(runner, device, short, 0.6, start_s=HOUR, defrost=False)
+        self.assertFalse(step.disturbed)
+        self.assertEqual(step.margin, 4.0)
+
+    def test_a_heat_pump_behind_its_own_target_does_not_grow_the_margin(self) -> None:
+        short = [CircuitNeed(32.0, True)]
+        step = run(HeatSourceRunner(), HeatPump(behind=3.0), short, 1.0)
+        self.assertEqual(step.margin, 3.0)
+        step = run(HeatSourceRunner(), HeatPump(behind=0.5), short, 0.6)
+        self.assertEqual(step.margin, 4.0)
+
+    def test_a_heat_pump_keeping_whole_degrees_is_not_asked_again_and_again(self) -> None:
+        device = HeatPump(whole_degrees=True)
+        runner = HeatSourceRunner(margin=2.5)
+        step = run(runner, device, [CircuitNeed(32.0, False)], 0.5)
+        self.assertEqual(step.target, 34.5)
+        self.assertEqual(device.target, 34.0)
+        self.assertEqual(step.writes, 2)  # heat mode, then the temperature
+        self.assertNotIn(NOT_FOLLOWING, step.problems)
+        # A new temperature still goes out at once.
+        step = run(runner, device, [CircuitNeed(33.0, False)], 0.1, start_s=0.6 * HOUR)
+        self.assertEqual(device.target, 36.0)
+        self.assertEqual(step.writes, 3)
 
     def test_the_fire_takes_over_while_the_buffer_is_warm_enough(self) -> None:
         device = HeatPump()
