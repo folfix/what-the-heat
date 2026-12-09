@@ -2,6 +2,13 @@
 
 Each version is also a GitHub release with the same notes, which Home Assistant shows when it offers the update.
 
+## 0.19.0
+
+- **A circuit's lowering threshold is a setting.** It is called **Lower the water below this opening**, under Configure on the circuit, 50-90%, 70% by default. The circuit lowers its water by 1 °C after the neediest room has wanted less opening than this for 3 hours.
+  - The neediest room usually ends up open more than the threshold: 82% on average in the circuit simulation at 70%.
+  - In the same simulation, 85-90% cooled the water by only 0.3-0.4 °C, about 1% of COP. The rooms were a little less often within their band, and the setpoint changed twice as often. So the default stays, and the setting lets a higher value be tried on one circuit in the house.
+- Everything from 0.17.0 and 0.18.0 comes with this version as well, if those were not installed: rooms that do not raise their circuit's water, the heat pump's water in tenths of a degree, a margin that settles lower, the defrost sensor and learned sensor corrections.
+
 ## 0.18.0
 
 - **Learned sensor corrections.** The TECH i-3 can calibrate only its outdoor sensor. Its circuit sensors are strapped on the pipes and its buffer sensors sit loose in their wells, so they read 2-5 K low. What the Heat now corrects them itself and keeps learning the correction:

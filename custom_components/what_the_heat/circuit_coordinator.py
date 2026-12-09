@@ -30,6 +30,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    CONF_LOWER_DUTY,
     CONF_MAX_SETPOINT,
     CONF_MIN_SETPOINT,
     CONF_RAISES_WATER,
@@ -39,9 +40,11 @@ from .const import (
     CONF_SUPPLY_OFFSET,
     CONF_SWITCH_ENTITY,
     CONF_VALVE_OPENING_ENTITY,
+    DEFAULT_LOWER_DUTY,
     DEFAULT_MIN_SETPOINT,
     DEFAULT_RAISES_WATER,
     DOMAIN,
+    MAX_LOWER_DUTY,
     MAX_WATER_TEMPERATURE,
     SAVE_INTERVAL_S,
     STORAGE_VERSION,
@@ -114,7 +117,10 @@ class CircuitCoordinator(DataUpdateCoordinator[CircuitData]):
         highest = min(float(config.get(CONF_MAX_SETPOINT) or MAX_WATER_TEMPERATURE), MAX_WATER_TEMPERATURE)
         lowest = min(float(config.get(CONF_MIN_SETPOINT) or DEFAULT_MIN_SETPOINT), highest)
         self.circuit_config = CircuitConfig(
-            min_setpoint=lowest, max_setpoint=highest, supply_offset=float(config.get(CONF_SUPPLY_OFFSET) or 0.0)
+            min_setpoint=lowest,
+            max_setpoint=highest,
+            supply_offset=float(config.get(CONF_SUPPLY_OFFSET) or 0.0),
+            lower_duty=min(MAX_LOWER_DUTY, float(config.get(CONF_LOWER_DUTY) or DEFAULT_LOWER_DUTY)),
         )
         self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}")
         self.runner: CircuitRunner

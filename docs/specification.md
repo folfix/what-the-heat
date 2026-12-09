@@ -227,7 +227,7 @@ The demand flows upwards, each link slower than the one below: the rooms set the
 **Circuit.** One floor, one mixing valve, the rooms on it. It reads the supply temperature, which goes to its rooms smoothed over 15 minutes, so that a room on a circuit gets the water it really gets. Without a supply reading for 30 minutes the rooms get the valve's setpoint. Rules for the setpoint, which never leaves the circuit's own limits nor the highest allowed water temperature:
 
 - When a room has wanted at least 95% opening while at least 0.2 K below its target for an hour, the setpoint goes up 1 K.
-- When no room has wanted 70% opening for 3 hours, it goes down 1 K. Between the two the setpoint stays, so the neediest room ends up open most of the time, as the guiding principle asks.
+- When no room has wanted 70% opening for 3 hours, it goes down 1 K. Between the two the setpoint stays, so the neediest room ends up open most of the time, as the guiding principle asks: 82% on average in simulation (8.11). The 70% is a setting of each circuit, between 50 and 90% (2026-12-09: the owner wants the neediest room near 90%, so the setting lets that be tried in the house).
 - A room may be set not to raise its circuit's water (owner decision, 2026-12-09, for the bathrooms and toilets). It still gets all the opening it asks for, but its shortfall neither raises the setpoint nor holds it up. On 4-9 December one bathroom stood fully open for whole nights about half a degree below its target, while most rooms wanted 16-48% opening, and it kept its floor's circuit, and with it the heat pump, at the highest water. On a circuit where no room may raise the water, all do, so that the circuit never stands still.
 - While the heat pump heats hot water or defrosts, and for 30 minutes after, while the buffer recovers, the timers that raise the setpoint and that find the water out of reach stand still: a room falling behind then is not short of warmer water.
 - A supply sensor's reading gets a correction, in kelvin (owner decision, 2026-12-09). The TECH i-3 calibrates only its outdoor sensor, and its circuit sensors are strapped on brass pipes without paste or insulation: against the heat pump's own water they read about 5 K low (4.9 and 5.0 K on two circuits at valves fully open, 3-9 December). The rooms, the heat source and the circuit's limits work with the corrected water, and the valve, which keeps regulating by its own reading, is sent the setpoint lowered by the correction, so that 38 °C of real water stays the highest even while the fire heats the buffer. Whether the water is short of the valve's setpoint is judged by the valve's own reading, which needs no correction. A changed correction takes effect at 0.25 K an hour, since the rooms scale their open time by the water: a sudden 5 K would cut their open time by about 40% until the integral caught up. The correction in force survives restarts. The TECH gateway keeps showing what the controller's panel shows.
@@ -349,7 +349,7 @@ docs/
 | Watchdog | every 5 min, alert after 3 mismatches | hass-ufh-controller, this project |
 | Fire | Pump running, or the jacket 2 K warmer within 15 min and at least 30 °C; learning of the sun and the weather paused for 2 h after | this project, from the night of 2026-12-01 |
 | Fire weight | Rate 10 % per K and hour while the fire burns, values 0-60 | this project, unverified |
-| Circuit setpoint | Up 1 K after 1 h of a room at 95% or more and 0.2 K or more below target, down 1 K after 3 h with no room at 70% | simulation (8.11) |
+| Circuit setpoint | Up 1 K after 1 h of a room at 95% or more and 0.2 K or more below target, down 1 K after 3 h with no room at 70% (per circuit, 50-90%) | simulation (8.11) |
 | Circuit water | Supply smoothed 15 min, the valve's setpoint after 30 min without readings, short when 1 K below the setpoint for 30 min | this project |
 | Circuit limits | 25-38 °C by default, per circuit, and never above the highest allowed water temperature, all in corrected water | owner, this project |
 | Sensor corrections | Start values per circuit supply, buffer top and fireplace, none by default, ±10 K. Learned while the valve is ≥99% open for 10 min and the heat pump within 1 K of its target for 10 min, undisturbed: time constant 6 h (circuits) and 12 h (buffer top). A circuit's correction in force follows at 0.25 K an hour | owner, this project |
@@ -534,6 +534,16 @@ Run it with `python -m tests.simulation.circuit`. Four assumed room types share 
 - In mild weather it went below what the fixed variants used, as the guiding principle asks, at the cost of a little time in the band: 96.8-98.1% against 100%.
 - It changed the setpoint up to 6 times a day, mostly in mild weather, where demand moves around the lower threshold.
 - No sign of the two loops fighting: once settled, the lowest any room reached was 20.38 °C, against 16.70-19.33 °C with the fixed setpoints.
+- The threshold for lowering the water, compared on 2026-12-09 over the same 9 runs:
+
+  | Lower below | Within ±0.3 °C | RMS deviation | Mean water | Neediest room open | Setpoint changes a day |
+  |---|---|---|---|---|---|
+  | 70% | 96.6% | 0.098 °C | 33.28 °C | 82% | 3.2 |
+  | 80% | 95.5% | 0.101 °C | 33.11 °C | 84% | 5.4 |
+  | 85% | 94.6% | 0.105 °C | 32.98 °C | 85% | 6.8 |
+  | 90% | 94.3% | 0.107 °C | 32.92 °C | 85% | 7.5 |
+
+  A higher threshold cooled the water by 0.2-0.4 °C, which a heat pump turns into about 1% of COP, but kept the rooms a little less in the band and changed the setpoint twice as often. With steps of 1 K, the neediest room's opening jumps by about 10% at each step, so it cannot settle at a narrow target. The default stays at 70%.
 
 ---
 

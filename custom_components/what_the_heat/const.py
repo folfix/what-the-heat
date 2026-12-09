@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 DOMAIN = "what_the_heat"
-VERSION = "0.18.0"
+VERSION = "0.19.0"
 PLATFORMS = ["binary_sensor", "button", "climate", "number", "select", "sensor", "switch"]
 # A circuit has fewer entities than a room, and the shared settings add the control switch.
 CIRCUIT_PLATFORMS = ["binary_sensor", "select", "sensor"]
@@ -48,6 +48,11 @@ CONF_SUPPLY_ENTITY = "supply_entity"
 CONF_SETPOINT_ENTITY = "setpoint_entity"
 CONF_MIN_SETPOINT = "min_setpoint"
 CONF_MAX_SETPOINT = "max_setpoint"
+# The circuit lowers its water while the neediest room wants less opening than this.
+CONF_LOWER_DUTY = "lower_duty"
+DEFAULT_LOWER_DUTY = 70.0
+MIN_LOWER_DUTY = 50.0
+MAX_LOWER_DUTY = 90.0
 CONF_ROOMS = "rooms"
 CONF_SWITCH_ENTITY = "switch_entity"
 # The mixing valve's opening in percent, used only to learn the supply sensor's correction.

@@ -10,7 +10,7 @@ from homeassistant.components.climate import ATTR_HVAC_MODES, ClimateEntityFeatu
 from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
-from homeassistant.const import ATTR_SUPPORTED_FEATURES, CONF_NAME, UnitOfTemperature, UnitOfTime
+from homeassistant.const import ATTR_SUPPORTED_FEATURES, CONF_NAME, PERCENTAGE, UnitOfTemperature, UnitOfTime
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.selector import (
@@ -38,6 +38,7 @@ from .const import (
     CONF_HEAT_PUMP_ENTITY,
     CONF_HOT_WATER_ENTITY,
     CONF_KIND,
+    CONF_LOWER_DUTY,
     CONF_MAX_SETPOINT,
     CONF_MAX_WATER,
     CONF_MIN_SETPOINT,
@@ -59,14 +60,17 @@ from .const import (
     DEFAULT_CLOSED_PRESET,
     DEFAULT_MIN_SETPOINT,
     DEFAULT_OPEN_PRESET,
+    DEFAULT_LOWER_DUTY,
     DEFAULT_PHASE_OFFSET,
     DEFAULT_RAISES_WATER,
     DEFAULT_TARGET,
     DOMAIN,
     KIND_CIRCUIT,
     MAX_TARGET,
+    MAX_LOWER_DUTY,
     MAX_SENSOR_OFFSET,
     MAX_WATER_TEMPERATURE,
+    MIN_LOWER_DUTY,
     MIN_TARGET,
     MIN_WATER_TEMPERATURE,
     ROOM_ENTITY_KEYS,
@@ -201,6 +205,11 @@ def _circuit_fields(hass: HomeAssistant) -> dict[Any, Any]:
         vol.Optional(CONF_SWITCH_ENTITY): EntitySelector(EntitySelectorConfig(domain=["switch", "input_boolean", CLIMATE_DOMAIN])),
         vol.Required(CONF_MIN_SETPOINT, default=DEFAULT_MIN_SETPOINT): _water(),
         vol.Required(CONF_MAX_SETPOINT, default=MAX_WATER_TEMPERATURE): _water(),
+        vol.Required(CONF_LOWER_DUTY, default=DEFAULT_LOWER_DUTY): NumberSelector(
+            NumberSelectorConfig(
+                min=MIN_LOWER_DUTY, max=MAX_LOWER_DUTY, step=1, mode=NumberSelectorMode.BOX, unit_of_measurement=PERCENTAGE
+            )
+        ),
         vol.Optional(CONF_ROOMS, default=[]): SelectSelector(SelectSelectorConfig(options=rooms, multiple=True)),
     }
 

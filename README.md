@@ -61,7 +61,7 @@ The first time the integration is added, it asks for the settings shared by all 
 A circuit is a mixing valve that sets the water for the floors of some rooms, usually one per floor. Add it with **Add entry**, with its supply temperature sensor, the number or thermostat entity that sets the valve, its lowest and highest setpoint, and its rooms. A room chosen for one circuit leaves any other.
 
 - The rooms on a circuit get its measured supply temperature, so their open time matches the water they really get.
-- The setpoint goes up 1 °C when a room has been fully open and below its target for an hour, and down 1 °C when no room has needed 70% opening for 3 hours. So the neediest room stays open most of the time, at the lowest water that keeps up.
+- The setpoint goes up 1 °C when a room has been fully open and below its target for an hour, and down 1 °C when no room has needed 70% opening for 3 hours (a setting of each circuit). So the neediest room stays open most of the time, at the lowest water that keeps up.
 - When the water stays more than 1 °C below the setpoint, the source cannot deliver it. The circuit then waits, and the heat source raises its margin.
 - Nothing is decided from the valve's opening, only from temperatures. Without a setpoint entity the circuit only measures.
 - With a **circuit switch**, the circuit and its pump are switched off as soon as no room on it heats, and on as soon as one does. So no thermostat has to stay at 30 °C to keep a loop open for the pump.

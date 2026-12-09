@@ -146,6 +146,12 @@ class CircuitTest(unittest.TestCase):
         self.assertEqual(step.setpoint, 31.0)
         self.assertEqual(actual, 31.0)
 
+    def test_the_lowering_threshold_is_the_circuits_setting(self) -> None:
+        step, _ = run(CircuitRunner(), [FINE], 3.1)
+        self.assertEqual(step.setpoint, 32.0)
+        step, _ = run(CircuitRunner(CircuitConfig(lower_duty=85.0)), [FINE], 3.1)
+        self.assertEqual(step.setpoint, 31.0)
+
     def test_demand_in_between_keeps_the_water(self) -> None:
         step, _ = run(CircuitRunner(), [FINE, LIGHT], 8.0)
         self.assertEqual(step.setpoint, 32.0)

@@ -77,6 +77,7 @@
           "setpoint_entity": "Mixing valve setpoint",
           "min_setpoint": "Lowest setpoint",
           "max_setpoint": "Highest setpoint",
+          "lower_duty": "Lower the water below this opening",
           "rooms": "Rooms on this circuit",
           "switch_entity": "Circuit switch"
         },
@@ -87,6 +88,7 @@
           "setpoint_entity": "The number entity that sets the mixing valve, or a thermostat entity whose target temperature does. Without it the circuit only measures.",
           "min_setpoint": "The circuit never asks for cooler water.",
           "max_setpoint": "The circuit never asks for warmer water. The highest water temperature in the shared settings applies as well.",
+          "lower_duty": "The circuit lowers its water by 1 °C after the neediest room has wanted less opening than this for 3 hours, and raises it after a room has been fully open and below its target for an hour. Between the two the water stays, so the neediest room usually ends up open more than this: 80-85% in simulation at the default 70%. A higher value gives slightly cooler water, but more setpoint changes and a little more deviation. At most 90%.",
           "rooms": "A room chosen here leaves any other circuit. Rooms on no circuit use the water temperature set on the What the Heat page.",
           "switch_entity": "Switches the circuit, with its pump, off while no room on it heats, and on as soon as one does. A switch, or a thermostat entity switched between heat and off, which may be the same as the setpoint. Without it the circuit always runs."
         }
@@ -171,6 +173,7 @@
           "setpoint_entity": "Mixing valve setpoint",
           "min_setpoint": "Lowest setpoint",
           "max_setpoint": "Highest setpoint",
+          "lower_duty": "Lower the water below this opening",
           "rooms": "Rooms on this circuit",
           "switch_entity": "Circuit switch"
         },
@@ -181,6 +184,7 @@
           "setpoint_entity": "The number entity that sets the mixing valve, or a thermostat entity whose target temperature does. Without it the circuit only measures.",
           "min_setpoint": "The circuit never asks for cooler water.",
           "max_setpoint": "The circuit never asks for warmer water. The highest water temperature in the shared settings applies as well.",
+          "lower_duty": "The circuit lowers its water by 1 °C after the neediest room has wanted less opening than this for 3 hours, and raises it after a room has been fully open and below its target for an hour. Between the two the water stays, so the neediest room usually ends up open more than this: 80-85% in simulation at the default 70%. A higher value gives slightly cooler water, but more setpoint changes and a little more deviation. At most 90%.",
           "rooms": "A room chosen here leaves any other circuit. Rooms on no circuit use the water temperature set on the What the Heat page.",
           "switch_entity": "Switches the circuit, with its pump, off while no room on it heats, and on as soon as one does. A switch, or a thermostat entity switched between heat and off, which may be the same as the setpoint. Without it the circuit always runs."
         }
