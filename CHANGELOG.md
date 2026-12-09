@@ -4,15 +4,17 @@ Each version is also a GitHub release with the same notes, which Home Assistant 
 
 ## 0.18.0
 
-- **Sensor corrections.** A circuit has a new setting, **Supply sensor correction**, and the shared settings have corrections for the buffer top and fireplace sensors. Each is a number of kelvin added to the sensor's reading, for a sensor that reads too low or too high.
-  - The TECH i-3 can calibrate only its outdoor sensor. Its circuit sensors are strapped on the pipes, and its buffer sensors sit loose in their wells, so they read 2-5 K low.
-  - With a correction, the rooms, the heat pump and the circuit's limits work with the real water. The mixing valve keeps regulating by its own sensor, so the setpoint sent to it is lower by the correction. 38 °C of real water therefore stays the highest, also while the fire heats the buffer.
-  - The TECH entities keep showing what the controller's panel shows. The circuit's **Water temperature** shows the corrected water, with the sensor's own reading as `measured`.
-  - A new or changed correction comes in gradually, 0.25 K an hour, so that the rooms, which scale their open time by the water, can follow.
-- The sidebar page shows a circuit's correction and the real water its valve setpoint aims at.
+- **Learned sensor corrections.** The TECH i-3 can calibrate only its outdoor sensor. Its circuit sensors are strapped on the pipes and its buffer sensors sit loose in their wells, so they read 2-5 K low. What the Heat now corrects them itself and keeps learning the correction:
+  - A circuit has a new **Supply sensor correction** to start from, and a **Mixing valve opening** sensor. While the valve has stood fully open for 10 minutes and the heat pump has run steadily at its target, without hot water, a defrost or a fire, the water reaching the valve is the heat pump's own. The difference between the two is the sensor's error, and the correction learns it. On the logs of 3-9 December this gave +5.0 and +5.1 K for two circuits. A circuit whose valve never opens fully keeps its start value.
+  - The shared settings have a **Buffer top sensor correction** to start from, learned the same way. They also have a **Fireplace sensor correction**, which stays as set.
+  - Changing a start value starts the learning over from it, for example after a sensor has been moved.
+  - The valve's opening is used only for this. The control still decides from temperatures alone.
+- **What the correction changes.** The rooms, the heat pump and the circuit's limits work with the real water. The mixing valve keeps regulating by its own sensor, so the setpoint sent to it is lower by the correction, and 38 °C of real water stays the highest, also while the fire heats the buffer.
+  - The correction in force follows the learned one at 0.25 K an hour, so that the rooms, which scale their open time by the water, can follow.
+  - The TECH entities keep showing what the controller's panel shows. The circuit's **Water temperature** shows the corrected water, with the sensor's own reading as `measured`. The circuit's requested setpoint shows the learned correction.
 - This version also brings everything from 0.17.0: rooms that do not raise their circuit's water, the heat pump's water in tenths of a degree, a margin that settles lower, and the defrost sensor.
 - **After updating:**
-  - set the supply correction of each circuit with Configure, and the buffer top correction in the shared settings;
+  - give each circuit its start correction and its valve opening sensor with Configure, and the buffer top its start correction in the shared settings;
   - switch **Raises the circuit's water** off for the bathrooms and toilets;
   - choose the defrost sensor.
 

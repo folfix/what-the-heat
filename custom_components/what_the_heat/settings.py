@@ -82,6 +82,9 @@ class GlobalSettings:
         # Updated every minute by the heat source: the heat pump is away heating hot water or
         # defrosting, or the buffer recovers from it, so the circuits hold their timers.
         self.heat_source_disturbed = False
+        # Also by the heat source: its own water while it runs steadily at its target, the
+        # reference the circuits learn their sensors' corrections from. None otherwise.
+        self.heat_pump_reference: float | None = None
         self._sun = SunSignal()
         self._sun_entity: str | None = None  # the PV sensor whose full sun the signal holds
         self._last_save_s: float | None = None

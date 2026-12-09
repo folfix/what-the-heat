@@ -50,6 +50,8 @@ CONF_MIN_SETPOINT = "min_setpoint"
 CONF_MAX_SETPOINT = "max_setpoint"
 CONF_ROOMS = "rooms"
 CONF_SWITCH_ENTITY = "switch_entity"
+# The mixing valve's opening in percent, used only to learn the supply sensor's correction.
+CONF_VALVE_OPENING_ENTITY = "valve_opening_entity"
 # Corrections added to sensors that read too low or too high, in kelvin.
 CONF_SUPPLY_OFFSET = "supply_offset"
 CONF_BUFFER_OFFSET = "buffer_top_offset"
@@ -66,7 +68,7 @@ SHARED_ENTITY_KEYS = (
     CONF_FIREPLACE_ENTITY,
     CONF_FIREPLACE_PUMP_ENTITY,
 )
-CIRCUIT_ENTITY_KEYS = (CONF_SUPPLY_ENTITY, CONF_SETPOINT_ENTITY, CONF_SWITCH_ENTITY)
+CIRCUIT_ENTITY_KEYS = (CONF_SUPPLY_ENTITY, CONF_SETPOINT_ENTITY, CONF_SWITCH_ENTITY, CONF_VALVE_OPENING_ENTITY)
 SETTINGS_ID = "shared_settings"
 # Home Assistant lists entries by title, and the gear sorts before letters and digits.
 SETTINGS_TITLE = "⚙ Shared settings"

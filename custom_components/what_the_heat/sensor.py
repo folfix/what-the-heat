@@ -206,6 +206,9 @@ def _circuit_attributes(data: CircuitData) -> dict[str, Any]:
         # The setpoint is by the valve's own reading; the water it aims at is corrected.
         "water_aimed_at": None if step.setpoint is None else round(step.setpoint + step.offset, 2),
         "sensor_correction": round(step.offset, 2),
+        "learned_correction": round(step.learned, 2),
+        "learning_correction": step.learning,
+        "correction_learned_h": round(step.learned_s / 3600.0, 1),
         "highest_duty": None if step.highest_duty is None else round(step.highest_duty, 1),
         "neediest_room": step.neediest,
         "room_devices": list(data.room_devices),
@@ -265,6 +268,8 @@ def _heat_pump_attributes(data: HouseData) -> dict[str, Any]:
         "defrost": data.defrost,
         "disturbed": None if step is None else step.disturbed,
         "heat_pump_water": None if reading is None else reading.current,
+        "reference_water": None if step is None else step.reference,
+        "buffer_correction": None if step is None else round(step.buffer_correction, 2),
         "heat_pump_mode": None if reading is None else reading.hvac_mode,
         "heat_pump_setpoint": None if reading is None else reading.target,
     }

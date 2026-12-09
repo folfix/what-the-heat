@@ -11,6 +11,10 @@ While the fireplace burns and the buffer is already warm enough, the heat pump i
 its lowest temperature, so that the fire does the work. The temperature is asked to a tenth
 of a degree, so that the margin can settle close to the smallest that works.
 
+While the heat pump runs steadily at its target, its own water is the reference that the
+sensors of the buffer and the circuits are corrected by: the buffer top's correction is
+learned here, and the circuits learn theirs from the same reference.
+
 The temperature asked for never exceeds the highest allowed water temperature, which
 protects the floors. When there is nothing to control, or on hand back, the heat pump goes
 back to its own mode, usually its weather curve.
@@ -54,6 +58,14 @@ class HeatSourceConfig:
     # After hot water or a defrost the buffer and the circuits need this long to recover,
     # and the margin learns nothing meanwhile.
     recovery_s: float = 30 * 60.0
+    # The heat pump's water is a reference for the sensors once it has stayed within the
+    # delivery tolerance of its target this long, undisturbed and without a fire.
+    steady_after_s: float = 10 * 60.0
+    # The buffer top sensor's correction starts from this value, and is learned from the
+    # reference with this time constant, counted only while it can learn.
+    buffer_offset: float = 0.0
+    buffer_learn_time_s: float = 12 * 3600.0
+    max_offset: float = 10.0
     # The fire takes over once the buffer is this much warmer than the circuits need, and
     # after giving back it waits this long before it may take over again, so that the
     # compressor does not start and stop with every swing of the buffer.
@@ -142,6 +154,11 @@ class HeatSourceStep:
     writes: int
     # The heat pump is away heating hot water or defrosting, or the buffer recovers from it.
     disturbed: bool = False
+    # The heat pump's own water while it runs steadily at its target, None otherwise: the
+    # reference the sensors are corrected by.
+    reference: float | None = None
+    buffer_top: float | None = None  # corrected
+    buffer_correction: float = 0.0
 
 
 class HeatSourceRunner:
@@ -153,8 +170,16 @@ class HeatSourceRunner:
         mode: Mode = Mode.ACTIVE,
         margin: float | None = None,
         writes: int = 0,
+        buffer_learned: float | None = None,
+        buffer_start: float | None = None,
     ) -> None:
         self._config = config or HeatSourceConfig()
+        # A new start value replaces what was learned from the old one.
+        fresh_start = (
+            buffer_learned is None or buffer_start is None or abs(buffer_start - self._config.buffer_offset) > 1e-9
+        )
+        self._buffer_learned = self._config.buffer_offset if fresh_start else buffer_learned
+        self._steady_s = 0.0
         self._mode = mode
         self._suspended = False
         self._margin = self._config.margin if margin is None else margin
@@ -216,7 +241,13 @@ class HeatSourceRunner:
 
     def snapshot(self) -> dict:
         """Return the state worth keeping across a restart."""
-        return {"mode": self._mode.value, "margin": self._margin, "writes": self._writes}
+        return {
+            "mode": self._mode.value,
+            "margin": self._margin,
+            "writes": self._writes,
+            "buffer_learned": self._buffer_learned,
+            "buffer_start": self._config.buffer_offset,
+        }
 
     def step(
         self,
@@ -231,7 +262,7 @@ class HeatSourceRunner:
         """Advance by one step.
 
         `circuits` are the needs of the circuits, `buffer_top` the temperature at the top of
-        the buffer, `hot_water` whether the heat pump is heating domestic hot water and
+        the buffer as its sensor reads it, uncorrected, `hot_water` whether the heat pump is heating domestic hot water and
         `defrost` whether it defrosts, during which, and while the buffer recovers, the
         circuits may fall short without saying anything about the margin, and `fire` whether
         the fireplace burns.
@@ -260,6 +291,8 @@ class HeatSourceRunner:
             self._recovered_s = now_s + config.recovery_s
         disturbed = away or now_s < self._recovered_s
 
+        raw_buffer = buffer_top
+        buffer_top = None if raw_buffer is None else raw_buffer + self._buffer_learned
         self._update_fire(now_s, need, buffer_top, fire, handed_back)
         if circuits and not any(circuit.running for circuit in circuits):
             self._idle_s += step_s
@@ -273,6 +306,12 @@ class HeatSourceRunner:
             if self._acting is Mode.ACTIVE and not disturbed and not self._fire_hold and not idle:
                 delivering = reading.current is None or reading.current >= target - config.delivery_tolerance
                 self._learn_margin(short, target >= high - _TOLERANCE, delivering, step_s)
+
+        reference = self._reference(step_s, reading, target, disturbed, bool(fire), idle, handed_back)
+        if reference is not None and raw_buffer is not None and step_s > 0:
+            weight = min(1.0, step_s / config.buffer_learn_time_s)
+            learned = self._buffer_learned + (reference - raw_buffer - self._buffer_learned) * weight
+            self._buffer_learned = max(-config.max_offset, min(config.max_offset, learned))
 
         if handed_back:
             status = HeatSourceStatus.HANDED_BACK
@@ -290,8 +329,45 @@ class HeatSourceRunner:
             self._drive(now_s, reading, target, commands)
         problems = frozenset({NOT_FOLLOWING}) if self._failures >= config.alert_after else frozenset()
         return HeatSourceStep(
-            self._acting, status, target, need, self._margin, tuple(commands), problems, self._writes, disturbed
+            self._acting,
+            status,
+            target,
+            need,
+            self._margin,
+            tuple(commands),
+            problems,
+            self._writes,
+            disturbed,
+            reference,
+            buffer_top,
+            self._buffer_learned,
         )
+
+    def _reference(
+        self,
+        step_s: float,
+        reading: HeatPumpReading,
+        target: float | None,
+        disturbed: bool,
+        fire: bool,
+        idle: bool,
+        handed_back: bool,
+    ) -> float | None:
+        """Return the heat pump's water once it has run steadily at its target for a while."""
+        config = self._config
+        steady = (
+            not handed_back
+            and not disturbed
+            and not fire
+            and not self._fire_hold
+            and not idle
+            and target is not None
+            and reading.current is not None
+            and reading.hvac_mode == config.control_mode
+            and abs(reading.current - target) <= config.delivery_tolerance
+        )
+        self._steady_s = self._steady_s + step_s if steady else 0.0
+        return reading.current if steady and self._steady_s >= config.steady_after_s else None
 
     def _limits(self, reading: HeatPumpReading) -> tuple[float, float]:
         config = self._config

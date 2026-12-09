@@ -26,13 +26,14 @@ def run(
     start_s: float = 0.0,
     follow: bool = True,
     disturbed: bool = False,
+    **inputs,
 ):
     """Run the circuit for a while, the valve taking each command at once when `follow` is set."""
     step = None
     minutes = int(hours * 60)
     for minute in range(minutes + 1):
         now_s = start_s + minute * MINUTE
-        step = circuit.step(now_s, rooms, actual if supply is None else supply, actual, disturbed=disturbed)
+        step = circuit.step(now_s, rooms, actual if supply is None else supply, actual, disturbed=disturbed, **inputs)
         if step.command is not None and follow:
             actual = step.command
     return step, actual
@@ -108,6 +109,33 @@ class CircuitTest(unittest.TestCase):
     def test_the_correction_in_force_survives_a_restart(self) -> None:
         circuit = CircuitRunner(CircuitConfig(supply_offset=5.0), offset=2.0)
         self.assertEqual(CircuitRunner(CircuitConfig(supply_offset=5.0), **{k: v for k, v in circuit.snapshot().items() if k != "mode"}).step(0.0, [FINE], 30.0, 32.0).offset, 2.0)
+
+    def test_the_correction_is_learned_while_the_valve_stands_fully_open(self) -> None:
+        circuit = CircuitRunner()
+        step, actual = run(circuit, [FINE], 0.2, supply=32.0, valve_opening=100.0, reference=37.0)
+        self.assertTrue(step.learning)
+        step, actual = run(circuit, [FINE], 48.0, supply=32.0, actual=actual, start_s=0.25 * HOUR, valve_opening=100.0, reference=37.0)
+        self.assertAlmostEqual(step.learned, 5.0, delta=0.05)
+        self.assertAlmostEqual(step.offset, 5.0, delta=0.05)
+        self.assertGreater(step.learned_s, 40 * HOUR)
+
+    def test_nothing_is_learned_without_a_fully_open_valve_or_a_steady_heat_pump(self) -> None:
+        step, _ = run(CircuitRunner(), [FINE], 3.0, supply=32.0, valve_opening=80.0, reference=37.0)
+        self.assertEqual(step.learned, 0.0)
+        self.assertFalse(step.learning)
+        step, _ = run(CircuitRunner(), [FINE], 3.0, supply=32.0, valve_opening=100.0, reference=None)
+        self.assertEqual(step.learned, 0.0)
+        # The valve must stand open for 10 minutes first.
+        step, _ = run(CircuitRunner(), [FINE], 0.1, supply=32.0, valve_opening=100.0, reference=37.0)
+        self.assertFalse(step.learning)
+
+    def test_a_new_start_value_starts_the_learning_over(self) -> None:
+        kept = CircuitRunner(CircuitConfig(supply_offset=3.0), learned=4.6, start=3.0, learned_s=HOUR)
+        self.assertEqual(kept.step(0.0, [FINE], 30.0, 32.0).learned, 4.6)
+        renewed = CircuitRunner(CircuitConfig(supply_offset=5.0), learned=4.6, start=3.0, learned_s=HOUR)
+        step = renewed.step(0.0, [FINE], 30.0, 32.0)
+        self.assertEqual(step.learned, 5.0)
+        self.assertEqual(step.learned_s, 0.0)
 
     def test_a_full_room_at_its_target_is_left_alone(self) -> None:
         step, _ = run(CircuitRunner(), [RoomDemand("full", 100.0, 0.1)], 4.0)

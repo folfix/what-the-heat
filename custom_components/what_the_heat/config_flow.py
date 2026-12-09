@@ -54,6 +54,7 @@ from .const import (
     CONF_SUPPLY_OFFSET,
     CONF_SWITCH_ENTITY,
     CONF_TARGET,
+    CONF_VALVE_OPENING_ENTITY,
     CONF_THERMOSTAT,
     DEFAULT_CLOSED_PRESET,
     DEFAULT_MIN_SETPOINT,
@@ -193,6 +194,7 @@ def _circuit_fields(hass: HomeAssistant) -> dict[Any, Any]:
     return {
         vol.Required(CONF_SUPPLY_ENTITY): _TEMPERATURE_SENSOR,
         vol.Optional(CONF_SUPPLY_OFFSET): _offset(),
+        vol.Optional(CONF_VALVE_OPENING_ENTITY): EntitySelector(EntitySelectorConfig(domain=["sensor", "number"])),
         vol.Optional(CONF_SETPOINT_ENTITY): EntitySelector(
             EntitySelectorConfig(domain=["number", "input_number", CLIMATE_DOMAIN])
         ),

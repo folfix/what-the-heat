@@ -38,6 +38,7 @@ from .const import (
     CONF_SUPPLY_ENTITY,
     CONF_SUPPLY_OFFSET,
     CONF_SWITCH_ENTITY,
+    CONF_VALVE_OPENING_ENTITY,
     DEFAULT_MIN_SETPOINT,
     DEFAULT_RAISES_WATER,
     DOMAIN,
@@ -107,6 +108,7 @@ class CircuitCoordinator(DataUpdateCoordinator[CircuitData]):
         self._supply_entity: str = config[CONF_SUPPLY_ENTITY]
         self._setpoint_entity: str | None = config.get(CONF_SETPOINT_ENTITY) or None
         self._switch_entity: str | None = config.get(CONF_SWITCH_ENTITY) or None
+        self._opening_entity: str | None = config.get(CONF_VALVE_OPENING_ENTITY) or None
         self._rooms = tuple(config.get(CONF_ROOMS) or [])
         self._settings = settings
         highest = min(float(config.get(CONF_MAX_SETPOINT) or MAX_WATER_TEMPERATURE), MAX_WATER_TEMPERATURE)
@@ -128,6 +130,9 @@ class CircuitCoordinator(DataUpdateCoordinator[CircuitData]):
             setpoint=stored.get("setpoint"),
             writes=stored.get("writes", 0),
             offset=stored.get("offset", 0.0),
+            learned=stored.get("learned"),
+            start=stored.get("start"),
+            learned_s=stored.get("learned_s", 0.0),
         )
 
     def snapshot(self) -> dict[str, Any]:
@@ -214,6 +219,8 @@ class CircuitCoordinator(DataUpdateCoordinator[CircuitData]):
             disturbed=self._settings.heat_source_disturbed,
             # The highest water temperature of the shared settings applies at once when it changes.
             max_water=min(self._settings.max_water, MAX_WATER_TEMPERATURE),
+            valve_opening=read_number(self.hass, self._opening_entity),
+            reference=self._settings.heat_pump_reference,
         )
         LOGGER.debug(
             "%s: mode=%s status=%s supply=%s offset=%s water=%s actual=%s setpoint=%s highest=%s (%s) below=%s "

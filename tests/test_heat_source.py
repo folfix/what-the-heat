@@ -131,6 +131,33 @@ class HeatSourceTest(unittest.TestCase):
         step = run(HeatSourceRunner(), HeatPump(behind=0.5), short, 0.6)
         self.assertEqual(step.margin, 4.0)
 
+    def test_the_heat_pump_water_is_the_reference_once_it_runs_steadily(self) -> None:
+        needs = [CircuitNeed(32.0, False)]
+        step = run(HeatSourceRunner(), HeatPump(behind=0.5), needs, 0.1)
+        self.assertIsNone(step.reference)
+        step = run(HeatSourceRunner(), HeatPump(behind=0.5), needs, 0.3)
+        self.assertEqual(step.reference, 34.5)
+        self.assertIsNone(run(HeatSourceRunner(), HeatPump(behind=3.0), needs, 0.5).reference)
+        self.assertIsNone(run(HeatSourceRunner(), HeatPump(behind=0.5), needs, 0.5, hot_water=True).reference)
+        self.assertIsNone(run(HeatSourceRunner(), HeatPump(behind=0.5), needs, 0.5, fire=True, buffer_top=20.0).reference)
+
+    def test_the_buffer_top_correction_starts_from_its_value_and_is_learned(self) -> None:
+        needs = [CircuitNeed(32.0, False)]
+        # At its smallest margin the heat pump keeps 33 °C, and its water stays at 32.5 °C.
+        runner = HeatSourceRunner(HeatSourceConfig(buffer_offset=1.0), margin=1.0)
+        step = runner.step(0.0, needs, pump(target=33.0, current=32.5), buffer_top=30.0)
+        self.assertEqual(step.buffer_correction, 1.0)
+        self.assertEqual(step.buffer_top, 31.0)
+        step = run(runner, HeatPump("heat", 33.0, behind=0.5), needs, 72.0, buffer_top=30.0)
+        self.assertAlmostEqual(step.buffer_correction, 2.5, delta=0.05)
+        self.assertAlmostEqual(step.buffer_top, 32.5, delta=0.05)
+        # A new start value starts over.
+        snapshot = runner.snapshot()
+        renewed = HeatSourceRunner(
+            HeatSourceConfig(buffer_offset=2.0), buffer_learned=snapshot["buffer_learned"], buffer_start=snapshot["buffer_start"]
+        )
+        self.assertEqual(renewed.step(0.0, needs, pump(), buffer_top=30.0).buffer_correction, 2.0)
+
     def test_a_heat_pump_keeping_whole_degrees_is_not_asked_again_and_again(self) -> None:
         device = HeatPump(whole_degrees=True)
         runner = HeatSourceRunner(margin=2.5)

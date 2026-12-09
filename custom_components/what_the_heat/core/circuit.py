@@ -6,7 +6,9 @@ as a bathroom whose shortfall should not decide the water of the whole floor. Wh
 pump is away heating hot water or defrosting, nothing is learned from the water or the rooms.
 A supply sensor that reads too low, such as one strapped on a pipe, gets a correction: the
 rooms and the heat source work with the corrected water, and the valve, which keeps working
-with its own reading, gets its setpoint lowered by the same amount.
+with its own reading, gets its setpoint lowered by the same amount. The correction starts from
+a configured value and is learned while the valve stands fully open and the heat pump runs
+steadily, when the water reaching the valve is the water the heat pump makes.
 The rooms on it get the water the
 circuit measures, which scales their open time. While no room on it heats, the circuit is
 switched off, so that its pump does not run against closed loops.
@@ -72,10 +74,18 @@ class CircuitConfig:
     # After the circuit comes back on, its water needs this long to arrive, so the rooms keep
     # the water from before it went off.
     restart_s: float = 10 * 60.0
-    # Added to the supply sensor's reading. A change takes effect this many kelvin an hour, so
-    # that the rooms, which scale their open time by the water, can follow.
+    # Added to the supply sensor's reading: the value learning starts from. A change of the
+    # correction in force takes this many kelvin an hour, so that the rooms, which scale their
+    # open time by the water, can follow.
     supply_offset: float = 0.0
     offset_rate: float = 0.25
+    max_offset: float = 10.0
+    # Learning the correction: once the valve has been this far open for this long, the water
+    # reaching it is the heat pump's, and their difference is the sensor's error. The estimate
+    # follows it with this time constant, counted only while it can learn.
+    full_open: float = 99.0
+    full_open_after_s: float = 10 * 60.0
+    learn_time_s: float = 6 * 3600.0
 
 
 class CircuitStatus(Enum):
@@ -106,6 +116,9 @@ class CircuitStep:
     wants_on: bool = True  # whether a room on the circuit needs it
     offset: float = 0.0  # the correction of the supply sensor in force
     arriving: float | None = None  # the water arriving at the floors now, corrected
+    learned: float = 0.0  # the correction learned so far, which the one in force moves towards
+    learning: bool = False  # whether this step taught the correction
+    learned_s: float = 0.0  # how long the correction has learned since its start value
 
     @property
     def need(self) -> float | None:
@@ -129,13 +142,21 @@ class CircuitRunner:
         setpoint: float | None = None,
         writes: int = 0,
         offset: float = 0.0,
+        learned: float | None = None,
+        start: float | None = None,
+        learned_s: float = 0.0,
     ) -> None:
         self._config = config or CircuitConfig()
         self._mode = mode
         self._suspended = False
         self._setpoint = setpoint
         self._writes = writes
-        self._offset = offset  # moves towards the configured correction
+        self._offset = offset  # the correction in force, moving towards the learned one
+        # A new start value replaces what was learned from the old one.
+        fresh_start = learned is None or start is None or abs(start - self._config.supply_offset) > 1e-9
+        self._learned = self._config.supply_offset if fresh_start else learned
+        self._learned_s = 0.0 if fresh_start else learned_s
+        self._open_s = 0.0
         self._water = ExponentialFilter(self._config.water_smoothing_s)
         self._last_step_s: float | None = None
         self._last_supply_s: float | None = None
@@ -199,7 +220,15 @@ class CircuitRunner:
 
     def snapshot(self) -> dict:
         """Return the state worth keeping across a restart."""
-        return {"mode": self._mode.value, "setpoint": self._setpoint, "writes": self._writes, "offset": self._offset}
+        return {
+            "mode": self._mode.value,
+            "setpoint": self._setpoint,
+            "writes": self._writes,
+            "offset": self._offset,
+            "learned": self._learned,
+            "start": self._config.supply_offset,
+            "learned_s": self._learned_s,
+        }
 
     def _limits(
         self, device_min: float | None, device_max: float | None, max_water: float | None = None
@@ -219,11 +248,26 @@ class CircuitRunner:
             high = min(high, device_max)
         return low, max(low, high)
 
+    def _learn(self, step_s: float, supply: float | None, valve_opening: float | None, reference: float | None, running: bool) -> bool:
+        """Learn the correction while the valve stands fully open and the heat pump runs steadily."""
+        config = self._config
+        if running and supply is not None and valve_opening is not None and valve_opening >= config.full_open:
+            self._open_s += step_s
+        else:
+            self._open_s = 0.0
+        if self._open_s < config.full_open_after_s or reference is None or supply is None or step_s <= 0:
+            return False
+        weight = min(1.0, step_s / config.learn_time_s)
+        learned = self._learned + (reference - supply - self._learned) * weight
+        self._learned = max(-config.max_offset, min(config.max_offset, learned))
+        self._learned_s += step_s
+        return True
+
     def _move_offset(self, step_s: float) -> None:
-        """Bring the correction in force towards the configured one, at its pace."""
+        """Bring the correction in force towards the learned one, at its pace."""
         config = self._config
         allowed = config.offset_rate * step_s / 3600.0
-        change = max(-allowed, min(allowed, config.supply_offset - self._offset))
+        change = max(-allowed, min(allowed, self._learned - self._offset))
         # Reaching the configured value, the change is exactly what is left.
         self._offset = self._offset + change
 
@@ -245,6 +289,8 @@ class CircuitRunner:
         switch_on: bool | None = None,
         disturbed: bool = False,
         max_water: float | None = None,
+        valve_opening: float | None = None,
+        reference: float | None = None,
     ) -> CircuitStep:
         """Advance by one step.
 
@@ -256,12 +302,15 @@ class CircuitRunner:
         defrosting, or recovering from it: the water and the rooms then say nothing about the
         setpoint, so the timers that raise it and that find it out of reach stand still.
         `supply`, `actual` and the device limits are by the valve's own reading, and
-        `max_water` is the highest allowed real water temperature.
+        `max_water` is the highest allowed real water temperature. `valve_opening` is the
+        valve's opening in percent, and `reference` the heat pump's water while it runs
+        steadily, None otherwise; together they teach the correction.
         """
         config = self._config
         dt_s = 0.0 if self._last_step_s is None else max(0.0, now_s - self._last_step_s)
         self._last_step_s = now_s
         step_s = min(dt_s, config.max_step_s)
+        learning = self._learn(step_s, supply, valve_opening, reference, switch_on is not False)
         self._move_offset(step_s)
         offset = self._offset
         wants_on = self._wants_on(heating or [], step_s, switch_on)
@@ -333,6 +382,9 @@ class CircuitRunner:
             wants_on,
             offset,
             None if supply is None else supply + offset,
+            self._learned,
+            learning,
+            self._learned_s,
         )
 
     def _wants_on(self, heating: list[bool | None], step_s: float, switch_on: bool | None) -> bool:

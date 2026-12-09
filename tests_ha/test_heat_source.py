@@ -24,6 +24,7 @@ from custom_components.what_the_heat.const import (
     CONF_SUPPLY_ENTITY,
     CONF_SUPPLY_OFFSET,
     CONF_SWITCH_ENTITY,
+    CONF_VALVE_OPENING_ENTITY,
     DOMAIN,
     KIND_CIRCUIT,
 )
@@ -311,7 +312,15 @@ async def test_the_report_holds_the_circuits_and_the_heat_source(hass: HomeAssis
     assert columns[HEAT_PUMP] == ["time", "state", "temperature", "current_temperature"]
     assert SUPPLY in columns and VALVE in columns and BUFFER in columns
     assert columns[CIRCUIT_SETPOINT] == [
-        "time", "state", "valve_setpoint", "water_aimed_at", "sensor_correction", "highest_duty", "neediest_room"
+        "time",
+        "state",
+        "valve_setpoint",
+        "water_aimed_at",
+        "sensor_correction",
+        "learned_correction",
+        "learning_correction",
+        "highest_duty",
+        "neediest_room",
     ]
     assert columns[THERMOSTAT] == ["time", "state", "current_temperature", "temperature", "hvac_action", "preset_mode"]
     assert columns["sensor.pilot_duty"] == ["time", "state", "credit"]
@@ -703,3 +712,21 @@ async def test_a_corrected_supply_sensor_gives_real_water_and_a_lower_valve_setp
     target = hass.states.get(TARGET)
     assert target.attributes["need"] == 38.0
     assert target.attributes["buffer_top"] == 37.0
+
+
+async def test_a_circuit_learns_its_correction_from_the_valve_opening(hass: HomeAssistant, freezer) -> None:
+    from datetime import timedelta  # noqa: PLC0415
+
+    opening = "sensor.basement_valve_opening"
+    set_valve(hass, setpoint=34.0, supply=32.0)
+    hass.states.async_set(opening, "100", {"unit_of_measurement": "%"})
+    await add_settings(hass)
+    circuit = await add_circuit(hass, [], **{CONF_VALVE_OPENING_ENTITY: opening})
+    for _ in range(12):
+        freezer.tick(timedelta(minutes=1))
+        # The heat pump's water while it runs steadily, as the heat source would report it.
+        circuit.runtime_data._settings.heat_pump_reference = 37.0
+        await tick(hass, circuit)
+    setpoint = hass.states.get(CIRCUIT_SETPOINT)
+    assert setpoint.attributes["learning_correction"] is True
+    assert setpoint.attributes["learned_correction"] > 0.0

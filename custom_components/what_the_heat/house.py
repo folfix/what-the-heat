@@ -63,7 +63,7 @@ class HouseData:
     fire: bool | None
     jacket: float | None
     fire_pump: bool | None
-    buffer_top: float | None
+    buffer_top: float | None  # corrected
     hot_water: bool | None
     defrost: bool | None = None
 
@@ -117,10 +117,12 @@ class HouseCoordinator(DataUpdateCoordinator[HouseData]):
         """Restore the state saved before a restart."""
         stored = (await self._store.async_load() or {}).get("runner", {})
         self.runner = HeatSourceRunner(
-            HeatSourceConfig(max_water=self.settings.max_water),
+            HeatSourceConfig(max_water=self.settings.max_water, buffer_offset=self.settings.buffer_offset),
             Mode(stored.get("mode", Mode.ACTIVE.value)),
             margin=stored.get("margin"),
             writes=stored.get("writes", 0),
+            buffer_learned=stored.get("buffer_learned"),
+            buffer_start=stored.get("buffer_start"),
         )
 
     def snapshot(self) -> dict[str, Any]:
@@ -151,7 +153,9 @@ class HouseCoordinator(DataUpdateCoordinator[HouseData]):
         fire = settings.fire.update(now_s, jacket, fire_pump) if settings.has_fireplace else None
         if fire:
             settings.save_soon()
-        buffer_top = _corrected(read_number(self.hass, settings.buffer_entity), settings.buffer_offset)
+        # The heat source corrects the buffer top, learning its correction.
+        raw_buffer = read_number(self.hass, settings.buffer_entity)
+        buffer_top = _corrected(raw_buffer, settings.buffer_offset)
         hot_water_state = available_state(self.hass, settings.hot_water_entity)
         hot_water = None if hot_water_state is None else hot_water_state.state in HOT_WATER_STATES
         defrost = self._read_on(settings.defrost_entity)
@@ -159,7 +163,8 @@ class HouseCoordinator(DataUpdateCoordinator[HouseData]):
         self.runner.set_suspended(not settings.enabled)
         if settings.heat_pump_entity is not None:
             reading = read_heat_pump(self.hass, settings.heat_pump_entity)
-            step = self.runner.step(now_s, self._needs(), reading, buffer_top, hot_water, fire, defrost)
+            step = self.runner.step(now_s, self._needs(), reading, raw_buffer, hot_water, fire, defrost)
+            buffer_top = step.buffer_top
             LOGGER.debug(
                 "heat source: mode=%s status=%s need=%s margin=%s target=%s pump=%s/%s water=%s buffer=%s "
                 "hot_water=%s defrost=%s disturbed=%s fire=%s commands=%d",
@@ -189,6 +194,7 @@ class HouseCoordinator(DataUpdateCoordinator[HouseData]):
                 self._store.async_delay_save(self.snapshot, 1)
         # The circuits hold their timers while the heat pump is away or the buffer recovers.
         settings.heat_source_disturbed = step is not None and step.disturbed
+        settings.heat_pump_reference = None if step is None else step.reference
         return HouseData(step, reading, fire, jacket, fire_pump, buffer_top, hot_water, defrost)
 
     def _schedule_follow_up(self) -> None:

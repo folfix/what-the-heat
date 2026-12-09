@@ -70,10 +70,28 @@ ROOM_ATTRIBUTES = {
 }
 # What the heat source and the circuits saw behind their decisions.
 OWN_ATTRIBUTES = {
-    "circuit_setpoint": ("valve_setpoint", "water_aimed_at", "sensor_correction", "highest_duty", "neediest_room"),
+    "circuit_setpoint": (
+        "valve_setpoint",
+        "water_aimed_at",
+        "sensor_correction",
+        "learned_correction",
+        "learning_correction",
+        "highest_duty",
+        "neediest_room",
+    ),
     "circuit_water": ("measured",),
     "circuit_status": ("wants_on",),
-    "heat_pump_target": ("need", "margin", "buffer_top", "hot_water", "defrost", "disturbed", "heat_pump_water"),
+    "heat_pump_target": (
+        "need",
+        "margin",
+        "buffer_top",
+        "hot_water",
+        "defrost",
+        "disturbed",
+        "heat_pump_water",
+        "reference_water",
+        "buffer_correction",
+    ),
     "fire": ("jacket_temperature", "pump"),
 }
 HEAT_PUMP_ATTRIBUTES = ("temperature", "current_temperature")
