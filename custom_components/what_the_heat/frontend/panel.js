@@ -40,10 +40,14 @@
   const WATER_MIN = 20;
   const WATER_MAX = 38;
   const UNUSABLE = new Set(["unavailable", "unknown", undefined]);
-  // Three layouts to compare, and the boiler room view with everything technical.
-  const TABS = [["a", "A · Thermostats"], ["b", "B · Floors"], ["c", "C · Rooms"], ["tech", "Boiler room"]];
+  // The rooms, and the boiler room view with everything technical.
+  const TABS = [["rooms", "Rooms"], ["tech", "Boiler room"]];
   const TAB_KEY = "what-the-heat-tab";
-  const PALETTE = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"];
+  // One colour per room, far enough apart for a house of rooms on one chart.
+  const PALETTE = [
+    "#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647",
+    "#17becf", "#8c564b", "#bcbd22", "#1f3a93", "#c2185b", "#7f7f7f", "#ff9da7", "#2f6f4f",
+  ];
   const HOUR = 3600000;
 
   const STYLE = `
@@ -158,61 +162,48 @@
     .tabs { display: flex; flex-wrap: wrap; gap: 4px; max-width: 1280px; margin: 0 auto; padding: 8px 16px 0; }
     .tabs button { border: none; border-bottom: 2px solid transparent; border-radius: 0; padding: 8px 12px; font-size: 14px; color: var(--secondary-text-color, #666); }
     .tabs button[aria-selected="true"] { color: var(--primary-text-color, #1c1c1c); border-bottom-color: var(--primary-color, #03a9f4); }
-    .strip { display: flex; flex-wrap: wrap; gap: 6px 24px; font-size: 13px; color: var(--secondary-text-color, #666); margin-bottom: 8px; }
-    .floor { margin: 16px 0 8px; font-size: 15px; font-weight: 500; }
     .section { margin: 28px 0 4px; font-size: 16px; font-weight: 500; }
     .small { font-size: 12px; color: var(--secondary-text-color, #666); }
     p.small { margin: 0 0 8px; }
-    .tgrid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(230px, 100%), 1fr)); }
-    .tcard { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; min-width: 0; }
-    .tname { font-size: 14px; color: var(--secondary-text-color, #666); overflow-wrap: anywhere; }
-    .trow { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-    .tcur { font-size: 30px; font-weight: 300; font-variant-numeric: tabular-nums; }
+    .rlist { padding: 4px 0; }
+    .rfloor { padding: 10px 16px 4px; font-size: 13px; color: var(--secondary-text-color, #666); }
+    .rrow { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 12px; align-items: center; padding: 6px 16px; border-top: 1px solid var(--divider-color, #e0e0e0); }
+    .rname { display: flex; align-items: center; min-width: 0; font-size: 16px; overflow-wrap: anywhere; }
+    .rtemp { font-size: 14px; color: var(--secondary-text-color, #666); font-variant-numeric: tabular-nums; min-width: 48px; text-align: right; }
     .stepper { display: flex; align-items: center; gap: 4px; flex: none; }
-    .stepper .step { width: 34px; height: 34px; font-size: 18px; }
-    .stepper b { min-width: 42px; text-align: center; font-weight: 500; font-variant-numeric: tabular-nums; }
-    .spark { display: block; width: 100%; height: 36px; overflow: hidden; }
+    .stepper .step { width: 38px; height: 38px; font-size: 18px; }
+    .stepper b { min-width: 52px; text-align: center; font-size: 17px; font-weight: 500; font-variant-numeric: tabular-nums; }
+    .swatch { display: inline-block; flex: none; width: 10px; height: 10px; border-radius: 2px; margin-right: 8px; }
     .table-card { padding: 4px 8px; overflow-x: auto; }
-    .ltable { width: 100%; border-collapse: collapse; font-size: 13px; }
-    .ltable th { text-align: left; font-weight: 400; font-size: 12px; color: var(--secondary-text-color, #666); padding: 6px 8px; }
-    .ltable td { padding: 7px 8px; border-top: 1px solid var(--divider-color, #e0e0e0); font-variant-numeric: tabular-nums; }
-    .lcell { display: flex; align-items: center; gap: 8px; min-width: 120px; }
     .lbar { flex: 1; height: 8px; border-radius: 4px; overflow: hidden; background: var(--secondary-background-color, #eee); min-width: 60px; }
     .lbar div { height: 100%; background: var(--primary-color, #03a9f4); }
-    .more { margin-top: 20px; }
-    .more button { min-height: 40px; padding: 4px 16px; font-size: 14px; }
-    .floor-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
-    .chips { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr)); margin-bottom: 8px; }
-    .chipcard { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; min-width: 0; }
-    .cname { overflow-wrap: anywhere; font-size: 14px; }
-    .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; }
-    .chart { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 4px; }
-    .chart svg { display: block; width: 100%; height: 120px; overflow: hidden; }
-    .yl { display: flex; flex-direction: column; justify-content: space-between; font-size: 11px; color: var(--secondary-text-color, #666); text-align: right; }
-    .xl { display: flex; justify-content: space-between; font-size: 11px; color: var(--secondary-text-color, #666); margin-left: 48px; }
     .heat { border-collapse: separate; border-spacing: 2px; font-size: 12px; }
     .heat th { font-weight: 400; color: var(--secondary-text-color, #666); text-align: center; min-width: 22px; }
     .heat td { height: 20px; min-width: 22px; border-radius: 3px; }
     .heat td.hname { background: none; padding-right: 8px; white-space: nowrap; color: var(--primary-text-color, #1c1c1c); }
     .nbars { padding: 8px 12px; }
     .nrow { display: grid; grid-template-columns: minmax(0, 160px) minmax(0, 1fr) minmax(0, 130px); gap: 10px; align-items: center; font-size: 13px; padding: 4px 0; }
-    .split { display: grid; gap: 16px; grid-template-columns: minmax(0, 340px) minmax(0, 1fr); align-items: start; }
-    @media (max-width: 760px) { .split { grid-template-columns: minmax(0, 1fr); } }
-    .list { padding: 4px 0; }
-    .lfloor { padding: 10px 12px 4px; }
-    .list-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px; align-items: center; padding: 4px 8px; border-top: 1px solid var(--divider-color, #e0e0e0); }
-    .list-row.sel { background: var(--secondary-background-color, #eee); }
-    .pick { border: none; text-align: left; padding: 6px 4px; overflow-wrap: anywhere; background: none; }
-    .detail { display: flex; flex-direction: column; gap: 12px; padding: 16px; min-width: 0; }
-    .dhead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-    .dhead h2 { font-size: 18px; }
-    .prose { margin: 0; font-size: 14px; line-height: 1.6; color: var(--secondary-text-color, #666); }
-    .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-    .tile { background: var(--secondary-background-color, #eee); border-radius: 8px; padding: 8px 10px; }
-    .tile b { display: block; font-size: 18px; font-weight: 500; font-variant-numeric: tabular-nums; }
-    .tile span { font-size: 12px; color: var(--secondary-text-color, #666); }
-    .minis { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
-    .mini svg { display: block; width: 100%; height: 70px; }
+    .house { padding: 12px 12px 8px; }
+    .chart { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 4px; }
+    .chart svg { display: block; width: 100%; height: 200px; overflow: hidden; }
+    .yl { display: flex; flex-direction: column; justify-content: space-between; font-size: 11px; color: var(--secondary-text-color, #666); text-align: right; }
+    .xl { display: flex; justify-content: space-between; font-size: 11px; color: var(--secondary-text-color, #666); margin-left: 48px; }
+    .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 10px 0 0 48px; font-size: 12px; color: var(--secondary-text-color, #666); }
+    .legend span { display: inline-flex; align-items: center; }
+    .legend .swatch { margin-right: 6px; }
+    @media (max-width: 520px) {
+      .rrow { gap: 8px; padding: 6px 10px; }
+      .rname { font-size: 15px; }
+      .stepper .step { width: 34px; height: 34px; }
+      .stepper b { min-width: 44px; font-size: 16px; }
+      .nrow { grid-template-columns: minmax(0, 110px) minmax(0, 1fr) minmax(0, 110px); }
+      .chart svg { height: 160px; }
+      .heat { border-spacing: 1px; font-size: 11px; }
+      .heat th, .heat td { min-width: 13px; }
+      .heat td { height: 18px; }
+      .heat td.hname { white-space: normal; max-width: 110px; padding-right: 4px; }
+      .legend { margin-left: 0; }
+    }
   `;
 
   const escapeHtml = (value) =>
@@ -308,9 +299,7 @@
       const tab = this._currentTab();
       let body;
       if (!rooms.length && !circuits.length) body = this._empty();
-      else if (tab === "a" && rooms.length) body = this._offBanner(shared) + this._variantA(rooms, source);
-      else if (tab === "b" && rooms.length) body = this._offBanner(shared) + this._variantB(rooms, circuits);
-      else if (tab === "c" && rooms.length) body = this._offBanner(shared) + this._variantC(rooms);
+      else if (tab === "rooms" && rooms.length) body = this._offBanner(shared) + this._roomsView(rooms);
       else body = this._offBanner(shared) + this._summary(rooms, circuits, shared) + (source ? this._source(source) : "") + this._groups(rooms, circuits) + this._report();
       this.shadowRoot.innerHTML = `
         <style>${STYLE}</style>
@@ -633,7 +622,7 @@
     _tabs() {
       const current = this._currentTab();
       const buttons = TABS.map(([id, label]) => `<button role="tab" data-action="tab" data-tab="${id}" aria-selected="${id === current}">${label}</button>`);
-      return `<nav class="tabs" role="tablist" aria-label="Layouts">${buttons.join("")}</nav>`;
+      return `<nav class="tabs" role="tablist" aria-label="Views">${buttons.join("")}</nav>`;
     }
 
     _currentTab() {
@@ -644,7 +633,7 @@
         } catch (_error) {
           saved = null;
         }
-        this._tab = TABS.some(([id]) => id === saved) ? saved : "a";
+        this._tab = TABS.some(([id]) => id === saved) ? saved : "rooms";
       }
       return this._tab;
     }
@@ -699,59 +688,6 @@
       return points.map(([time, value], index) => `${index ? "L" : "M"}${x(time).toFixed(1)},${y(value).toFixed(1)}`).join("");
     }
 
-    // What a room shows on the three layouts. What the sun and the weather do is shown
-    // relative to the room's integral, so it does not depend on the water temperature.
-    _info(room) {
-      const climate = this._state(room, "zone");
-      const attributes = climate ? climate.attributes : {};
-      const number = (key) => {
-        const state = this._state(room, key);
-        if (!state || UNUSABLE.has(state.state)) return null;
-        const value = Number(state.state);
-        return Number.isFinite(value) ? value : null;
-      };
-      const extra = (key) => (this._state(room, key) || { attributes: {} }).attributes || {};
-      const integral = number("integral");
-      const relative = (value) => (integral !== null && integral > 1 && value != null ? (value / integral) * 100 : null);
-      const sun = extra("sun_correction");
-      const profile = Array.isArray(sun.profile) && sun.profile.length === 24 ? sun.profile : null;
-      const peak = profile ? Math.max(...profile) : null;
-      const learned = extra("learned_demand");
-      return {
-        cur: attributes.current_temperature,
-        target: attributes.temperature,
-        band: number("time_in_band_today"),
-        rms: number("rms_deviation_today"),
-        demand: number("learned_demand"),
-        hours: learned.learned_from_hours || 0,
-        sunActive: Boolean(sun.active),
-        sunnyDays: sun.sunny_days || 0,
-        sunRel: profile ? profile.map((value) => relative(value)) : null,
-        sunPeakRel: relative(peak),
-        sunPeakHour: profile && peak > 0 ? profile.indexOf(peak) : null,
-        weatherRel: relative(extra("outdoor_correction").weight),
-        fireRel: relative(extra("fire_correction").weight),
-        temperatureId: room.entities.filtered_temperature,
-        demandId: room.entities.learned_demand,
-      };
-    }
-
-    // Floors from the top down, rooms with no floor last.
-    _floors(rooms) {
-      const floors = new Map();
-      for (const room of rooms) {
-        const name = room.floorName || "Other rooms";
-        if (!floors.has(name)) floors.set(name, { name, level: room.level === null ? -Infinity : room.level, rooms: [] });
-        floors.get(name).rooms.push(room);
-      }
-      return [...floors.values()].sort((a, b) => (a.level === b.level ? 0 : b.level > a.level ? 1 : -1));
-    }
-
-    _stepper(room, target) {
-      const name = escapeHtml(room.name);
-      return `<div class="stepper"><button class="step" data-action="target" data-room="${room.id}" data-delta="-0.5" aria-label="Lower the target of ${name}">−</button><b>${target == null ? "–" : this._format(target, 1)}</b><button class="step" data-action="target" data-room="${room.id}" data-delta="0.5" aria-label="Raise the target of ${name}">+</button></div>`;
-    }
-
     // How far a chart reaches either side of the target: enough for the data, in half degrees,
     // between the given bounds.
     _span(deviations, minimum, maximum) {
@@ -767,92 +703,74 @@
       return `${value >= 0 ? "+" : "−"}${this._format(Math.abs(value), digits)}%`;
     }
 
-    _boilerLink() {
-      return `<div class="more"><button data-action="tab" data-tab="tech">Boiler room details</button></div>`;
+    // A room's name as the page shows it, without the " AUTO" its device is often named with.
+    _label(room) {
+      return room.name.replace(/\s+AUTO$/i, "") || room.name;
     }
 
-    // Variant A: a card per room, the learning in one table below.
-    _variantA(rooms, source) {
+    // What a room shows on the page. What the sun and the weather do is shown relative to the
+    // room's integral, so it does not depend on the water temperature.
+    _info(room) {
+      const climate = this._state(room, "zone");
+      const attributes = climate ? climate.attributes : {};
+      const number = (key) => {
+        const state = this._state(room, key);
+        if (!state || UNUSABLE.has(state.state)) return null;
+        const value = Number(state.state);
+        return Number.isFinite(value) ? value : null;
+      };
+      const extra = (key) => (this._state(room, key) || { attributes: {} }).attributes || {};
+      const integral = number("integral");
+      const relative = (value) => (integral !== null && integral > 1 && value != null ? (value / integral) * 100 : null);
+      const sun = extra("sun_correction");
+      const profile = Array.isArray(sun.profile) && sun.profile.length === 24 ? sun.profile : null;
+      return {
+        cur: attributes.current_temperature,
+        target: attributes.temperature,
+        demand: number("learned_demand"),
+        sunActive: Boolean(sun.active),
+        sunRel: profile ? profile.map((value) => relative(value)) : null,
+        weatherRel: relative(extra("outdoor_correction").weight),
+        temperatureId: room.entities.filtered_temperature,
+      };
+    }
+
+    // Floors from the top down, rooms with no floor last.
+    _floors(rooms) {
+      const floors = new Map();
+      for (const room of rooms) {
+        const name = room.floorName || "Other rooms";
+        if (!floors.has(name)) floors.set(name, { name, level: room.level === null ? -Infinity : room.level, rooms: [] });
+        floors.get(name).rooms.push(room);
+      }
+      return [...floors.values()].sort((a, b) => (a.level === b.level ? 0 : b.level > a.level ? 1 : -1));
+    }
+
+    _stepper(room, target) {
+      const name = escapeHtml(this._label(room));
+      return `<div class="stepper"><button class="step" data-action="target" data-room="${room.id}" data-delta="-0.5" aria-label="Lower the target of ${name}">−</button><b>${target == null ? "–" : this._format(target, 1)}</b><button class="step" data-action="target" data-room="${room.id}" data-delta="0.5" aria-label="Raise the target of ${name}">+</button></div>`;
+    }
+
+    // The rooms' page: their targets, then what they learned, then the whole house's last day.
+    // Each room keeps one colour, by its place in the list, in the list and in the chart.
+    _roomsView(rooms) {
+      const floors = this._floors(rooms);
+      const ordered = floors.flatMap((floor) => floor.rooms);
+      const colors = new Map(ordered.map((room, index) => [room.id, PALETTE[index % PALETTE.length]]));
       const infos = new Map(rooms.map((room) => [room.id, this._info(room)]));
-      const stats = this._want(rooms.map((room) => room.entities.filtered_temperature).filter(Boolean), "5minute", 24);
-      const within = rooms.filter((room) => {
-        const info = infos.get(room.id);
-        return info.cur != null && info.target != null && Math.abs(info.cur - info.target) <= 0.3;
-      }).length;
-      const asked = source ? this._number(source, "heat_pump_target", 1) : null;
-      const strip = `<div class="strip">${asked !== null ? `<span>Heat pump asked for ${asked} °C</span>` : ""}<span>${within} of ${rooms.length} rooms within 0.3 °C of their target</span></div>`;
-      const floors = this._floors(rooms)
-        .map((floor) => `<h2 class="floor">${escapeHtml(floor.name)}</h2><div class="tgrid">${floor.rooms.map((room) => this._tcard(room, infos.get(room.id), stats)).join("")}</div>`)
+      const list = floors
+        .map(
+          (floor) =>
+            `<div class="rfloor">${escapeHtml(floor.name)}</div>` +
+            floor.rooms
+              .map((room) => {
+                const info = infos.get(room.id);
+                return `<div class="rrow"><span class="rname"><span class="swatch" style="background:${colors.get(room.id)}"></span>${escapeHtml(this._label(room))}</span><span class="rtemp">${info.cur == null ? "–" : this._format(info.cur, 1) + "°"}</span>${this._stepper(room, info.target)}</div>`;
+              })
+              .join(""),
+        )
         .join("");
-      return strip + floors + this._learningTable(rooms, infos) + this._boilerLink();
-    }
-
-    _tcard(room, info, stats) {
-      const band = info.band === null ? "–" : `${this._format(info.band, 0)}%`;
-      const name = escapeHtml(room.name);
-      return `<section class="card tcard" aria-label="${name}"><div class="tname">${name}</div><div class="trow"><span class="tcur">${info.cur == null ? "–" : this._format(info.cur, 1)}°</span>${this._stepper(room, info.target)}</div>${this._spark(this._points(stats, info.temperatureId), info.target)}<div class="small">In band today ${band}</div></section>`;
-    }
-
-    _spark(points, target) {
-      if (target == null) return "";
-      const now = Date.now();
-      const span = this._span(points.map(([, value]) => value - target), 1, 3);
-      const low = target - span;
-      const high = target + span;
-      const top = ((high - (target + 0.3)) / (high - low)) * 36;
-      const line = this._path(points, now - 24 * HOUR, now, low, high, 200, 36);
-      const path = line ? `<path d="${line}" fill="none" style="stroke:var(--primary-color, #03a9f4)" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>` : "";
-      return `<svg class="spark" viewBox="0 0 200 36" preserveAspectRatio="none" role="img" aria-label="Last 24 hours within ±${this._degrees(span)} of the target, the band is the target ±0.3 °C"><rect x="0" y="${top.toFixed(1)}" width="200" height="${((0.6 / (high - low)) * 36).toFixed(1)}" style="fill:var(--primary-color, #03a9f4);opacity:0.12"/>${path}</svg>`;
-    }
-
-    _learningTable(rooms, infos) {
-      const rows = rooms
-        .map((room) => {
-          const info = infos.get(room.id);
-          const demand = info.demand === null ? null : Math.max(0, Math.min(100, info.demand));
-          const sun = info.sunActive && info.sunPeakRel !== null ? `−${this._format(info.sunPeakRel, 0)}%` : `<span class="small">learning, ${info.sunnyDays} sunny days</span>`;
-          const weather = info.weatherRel === null ? "–" : this._signed(info.weatherRel, 1);
-          return `<tr><td>${escapeHtml(room.name)}</td><td><div class="lcell"><div class="lbar"><div style="width:${demand ?? 0}%"></div></div><span>${demand === null ? "–" : this._format(demand, 0) + "%"}</span></div></td><td>${sun}</td><td>${weather}</td><td class="small">${this._duration(info.hours)}</td></tr>`;
-        })
-        .join("");
-      return `<h2 class="section">How the rooms learned</h2><p class="small">Heat need: the share of time the loop must be open at today's water. Full sun: how much of that the sunniest hour takes off. Colder: what each degree below the usual outdoor temperature adds.</p><div class="card table-card"><table class="ltable"><thead><tr><th>Room</th><th>Heat need</th><th>Full sun</th><th>Per 1 °C colder</th><th>Learned from</th></tr></thead><tbody>${rows}</tbody></table></div>`;
-    }
-
-    // Variant B: each floor with its targets and a day of its rooms around their targets,
-    // then the house compared.
-    _variantB(rooms, circuits) {
-      const infos = new Map(rooms.map((room) => [room.id, this._info(room)]));
-      const stats = this._want(rooms.map((room) => room.entities.filtered_temperature).filter(Boolean), "5minute", 24);
-      const floors = this._floors(rooms)
-        .map((floor) => {
-          const circuit = circuits.find((item) => {
-            const members = this._placed([item]);
-            return floor.rooms.some((room) => members.has(room.id));
-          });
-          const water = circuit ? this._number(circuit, "circuit_water", 1) : null;
-          const series = floor.rooms.map((room, index) => ({ room, info: infos.get(room.id), color: PALETTE[index % PALETTE.length] }));
-          const chips = series
-            .map(({ room, info, color }) => `<div class="card chipcard"><span class="cname"><span class="swatch" style="background:${color}"></span>${escapeHtml(room.name)} <span class="small">${info.cur == null ? "–" : this._format(info.cur, 1) + "°"}</span></span>${this._stepper(room, info.target)}</div>`)
-            .join("");
-          return `<section><div class="floor-head"><h2 class="floor">${escapeHtml(floor.name)}</h2>${water !== null ? `<span class="small">Water ${water} °C</span>` : ""}</div><div class="chips">${chips}</div>${this._deviationChart(series, stats)}</section>`;
-        })
-        .join("");
-      return floors + this._sunMap(rooms, infos) + this._needBars(rooms, infos) + this._boilerLink();
-    }
-
-    _deviationChart(series, stats) {
-      const now = Date.now();
-      const from = now - 24 * HOUR;
-      const deviations = series.map(({ info }) => (info.target == null ? [] : this._points(stats, info.temperatureId).map(([time, value]) => [time, value - info.target])));
-      const span = this._span(deviations.flat().map(([, value]) => value), 1, 3);
-      const lines = series
-        .map(({ color }, index) => {
-          const path = this._path(deviations[index], from, now, -span, span, 600, 120);
-          return path ? `<path d="${path}" fill="none" stroke="${color}" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>` : "";
-        })
-        .join("");
-      const band = (0.3 / span) * 60;
-      return `<div class="chart"><div class="yl"><span>+${this._degrees(span)}</span><span>target</span><span>−${this._degrees(span)}</span></div><svg viewBox="0 0 600 120" preserveAspectRatio="none" role="img" aria-label="Last 24 hours of each room against its own target"><rect x="0" y="${(60 - band).toFixed(1)}" width="600" height="${(2 * band).toFixed(1)}" style="fill:var(--primary-color, #03a9f4);opacity:0.1"/><line x1="0" x2="600" y1="60" y2="60" style="stroke:var(--divider-color, #e0e0e0)" vector-effect="non-scaling-stroke"/>${lines}</svg></div><div class="xl"><span>24 h ago</span><span>12 h ago</span><span>now</span></div>`;
+      return `<div class="card rlist" role="group" aria-label="Room targets">${list}</div>${this._sunMap(ordered, infos)}${this._needBars(ordered, infos)}${this._houseChart(ordered, infos, colors)}`;
     }
 
     _sunMap(rooms, infos) {
@@ -874,7 +792,7 @@
               return `<td title="${this._format(value, 0)}% at ${hour}:00" style="background:${alpha ? `rgba(242, 166, 0, ${alpha.toFixed(2)})` : "var(--secondary-background-color, #eee)"}"></td>`;
             })
             .join("");
-          return `<tr><td class="hname">${escapeHtml(room.name)}${info.sunActive ? "" : ' <span class="small">(still learning)</span>'}</td>${cells}</tr>`;
+          return `<tr><td class="hname">${escapeHtml(this._label(room))}${info.sunActive ? "" : ' <span class="small">(still learning)</span>'}</td>${cells}</tr>`;
         })
         .join("");
       return `<h2 class="section">What the sun does</h2><p class="small">The share of the heat need that full sun takes off, by hour of solar time. Darker is more.</p><div class="card table-card"><table class="heat">${head}${body}</table></div>`;
@@ -885,85 +803,31 @@
         .map((room) => ({ room, info: infos.get(room.id) }))
         .filter(({ info }) => info.demand !== null)
         .sort((a, b) => b.info.demand - a.info.demand)
-        .map(({ room, info }) => `<div class="nrow"><span>${escapeHtml(room.name)}</span><div class="lbar"><div style="width:${Math.min(100, Math.max(0, info.demand))}%"></div></div><span class="small">${this._format(info.demand, 0)}%${info.weatherRel !== null ? ` · ${this._signed(info.weatherRel, 1)}/°C` : ""}</span></div>`)
+        .map(({ room, info }) => `<div class="nrow"><span>${escapeHtml(this._label(room))}</span><div class="lbar"><div style="width:${Math.min(100, Math.max(0, info.demand))}%"></div></div><span class="small">${this._format(info.demand, 0)}%${info.weatherRel !== null ? ` · ${this._signed(info.weatherRel, 1)}/°C` : ""}</span></div>`)
         .join("");
       return `<h2 class="section">Heat need and weather</h2><p class="small">The share of time each loop must be open at today's water, and what each degree colder than usual outside adds.</p><div class="card nbars">${rows || '<span class="small">Nothing learned yet.</span>'}</div>`;
     }
 
-    // Variant C: a short list to set the targets, and one room in detail.
-    _variantC(rooms) {
-      const infos = new Map(rooms.map((room) => [room.id, this._info(room)]));
-      const selected = rooms.find((room) => room.id === this._selected) || rooms[0];
-      const list = this._floors(rooms)
-        .map(
-          (floor) =>
-            `<div class="lfloor small">${escapeHtml(floor.name)}</div>` +
-            floor.rooms
-              .map((room) => {
-                const info = infos.get(room.id);
-                return `<div class="list-row ${room === selected ? "sel" : ""}"><button class="pick" data-action="select" data-room="${room.id}">${escapeHtml(room.name)}</button><span class="small">${info.cur == null ? "–" : this._format(info.cur, 1) + "°"}</span>${this._stepper(room, info.target)}</div>`;
-              })
-              .join(""),
-        )
-        .join("");
-      return `<div class="split"><div class="card list">${list}</div>${this._detail(selected, infos.get(selected.id))}</div>${this._boilerLink()}`;
-    }
-
-    _detail(room, info) {
-      const week = info.temperatureId ? this._want([info.temperatureId], "hour", 24 * 7) : {};
-      const trend = info.demandId ? this._want([info.demandId], "day", 24 * 30) : {};
-      const tile = (value, label) => `<div class="tile"><b>${value}</b><span>${label}</span></div>`;
-      const sentences = [];
-      if (info.demand !== null) sentences.push(`Needs its loop open about ${this._format(info.demand, 0)}% of the time at today's water.`);
-      else sentences.push("Has not learned its heat need yet. It takes a few hours near the target.");
-      if (info.sunActive && info.sunPeakRel !== null && info.sunPeakHour !== null) {
-        sentences.push(`Full sun around ${info.sunPeakHour}:00 solar time takes ${this._format(info.sunPeakRel, 0)}% of that off.`);
-      } else {
-        sentences.push(`Still learning the sun, from ${info.sunnyDays} sunny ${info.sunnyDays === 1 ? "day" : "days"} so far.`);
-      }
-      if (info.weatherRel !== null) sentences.push(`Each degree colder than usual outside changes it by ${this._signed(info.weatherRel, 1)}.`);
-      if (info.fireRel) sentences.push(`A fire in the fireplace takes ${this._format(info.fireRel, 0)}% off.`);
-      sentences.push(`Learned from ${this._duration(info.hours)} of data.`);
-      const name = escapeHtml(room.name);
-      const now = info.cur == null ? "–" : `${this._format(info.cur, 1)} °C`;
-      const target = info.target == null ? "–" : `${this._format(info.target, 1)} °C`;
-      return `<section class="card detail" aria-label="${name}">
-        <div class="dhead"><h2>${name}</h2><span class="small">${now} · target ${target}</span></div>
-        <p class="prose">${sentences.join(" ")}</p>
-        <div class="tiles">${tile(info.band === null ? "–" : this._format(info.band, 0) + "%", "In band today")}${tile(info.rms === null ? "–" : this._format(info.rms, 2) + " °C", "Deviation today")}${tile(info.demand === null ? "–" : this._format(info.demand, 0) + "%", "Heat need")}</div>
-        <div><div class="small">Last 7 days, the band is the target ±0.3 °C</div>${this._weekChart(this._points(week, info.temperatureId), info.target)}</div>
-        <div class="minis"><div class="mini"><div class="small">Sun, by hour of solar time</div>${this._sunCurve(info)}</div><div class="mini"><div class="small">Heat need, last 30 days</div>${this._trend(this._points(trend, info.demandId))}</div></div>
-      </section>`;
-    }
-
-    _weekChart(points, target) {
-      if (target == null) return "";
+    // Every room's last day around its own target, on one chart, with a legend.
+    _houseChart(rooms, infos, colors) {
+      const stats = this._want(rooms.map((room) => room.entities.filtered_temperature).filter(Boolean), "5minute", 24);
       const now = Date.now();
-      const span = this._span(points.map(([, value]) => value - target), 1.5, 4);
-      const low = target - span;
-      const high = target + span;
-      const top = ((high - (target + 0.3)) / (high - low)) * 100;
-      const path = this._path(points, now - 7 * 24 * HOUR, now, low, high, 600, 100);
-      const line = path ? `<path d="${path}" fill="none" style="stroke:var(--primary-color, #03a9f4)" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>` : "";
-      return `<div class="chart"><div class="yl"><span>+${this._degrees(span)}</span><span>target</span><span>−${this._degrees(span)}</span></div><svg viewBox="0 0 600 100" preserveAspectRatio="none" role="img" aria-label="Last 7 days of the room temperature against its target"><rect x="0" y="${top.toFixed(1)}" width="600" height="${((0.6 / (high - low)) * 100).toFixed(1)}" style="fill:var(--primary-color, #03a9f4);opacity:0.12"/>${line}</svg></div><div class="xl"><span>7 days ago</span><span>now</span></div>`;
-    }
-
-    _sunCurve(info) {
-      if (!info.sunRel) return '<div class="small">No PV sensor.</div>';
-      const hours = Array.from({ length: 16 }, (_, index) => index + 5);
-      const values = hours.map((hour) => Math.max(0, info.sunRel[hour] || 0));
-      const max = Math.max(5, ...values);
-      const points = values.map((value, index) => `${((index / (hours.length - 1)) * 200).toFixed(1)},${(60 - (value / max) * 55).toFixed(1)}`).join(" ");
-      return `<svg viewBox="0 0 200 70" preserveAspectRatio="none" role="img" aria-label="Learned share of the heat need that full sun takes off"><polygon points="0,60 ${points} 200,60" fill="#f2a600" opacity="0.18"/><polyline points="${points}" fill="none" stroke="#f2a600" stroke-width="2" vector-effect="non-scaling-stroke"/></svg><div class="xl" style="margin-left:0"><span>5:00</span><span>highest −${this._format(Math.max(...values), 0)}%</span><span>20:00</span></div>`;
-    }
-
-    _trend(points) {
-      if (points.length < 2) return '<div class="small">Not enough days yet.</div>';
-      const values = points.map(([, value]) => value);
-      const low = Math.max(0, Math.min(...values) - 5);
-      const high = Math.min(100, Math.max(...values) + 5);
-      const path = this._path(points, points[0][0], points[points.length - 1][0], low, high, 200, 60);
-      return `<svg viewBox="0 0 200 70" preserveAspectRatio="none" role="img" aria-label="Daily heat need over the last 30 days"><path d="${path}" fill="none" style="stroke:var(--primary-color, #03a9f4)" stroke-width="2" vector-effect="non-scaling-stroke"/></svg><div class="xl" style="margin-left:0"><span>${this._duration((points[points.length - 1][0] - points[0][0]) / HOUR)} ago</span><span>${this._format(values[values.length - 1], 0)}% now</span></div>`;
+      const from = now - 24 * HOUR;
+      const deviations = rooms.map((room) => {
+        const info = infos.get(room.id);
+        return info.target == null ? [] : this._points(stats, info.temperatureId).map(([time, value]) => [time, value - info.target]);
+      });
+      const span = this._span(deviations.flat().map(([, value]) => value), 1, 3);
+      const lines = rooms
+        .map((room, index) => {
+          const path = this._path(deviations[index], from, now, -span, span, 600, 200);
+          return path ? `<path d="${path}" fill="none" stroke="${colors.get(room.id)}" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>` : "";
+        })
+        .join("");
+      const band = (0.3 / span) * 100;
+      const legend = rooms.map((room) => `<span><span class="swatch" style="background:${colors.get(room.id)}"></span>${escapeHtml(this._label(room))}</span>`).join("");
+      return `<h2 class="section">The last 24 hours</h2><p class="small">Each room against its own target. The band is the target ±0.3 °C.</p>
+        <div class="card house"><div class="chart"><div class="yl"><span>+${this._degrees(span)}</span><span>target</span><span>−${this._degrees(span)}</span></div><svg viewBox="0 0 600 200" preserveAspectRatio="none" role="img" aria-label="Last 24 hours of every room against its own target"><rect x="0" y="${(100 - band).toFixed(1)}" width="600" height="${(2 * band).toFixed(1)}" style="fill:var(--primary-color, #03a9f4);opacity:0.1"/><line x1="0" x2="600" y1="100" y2="100" style="stroke:var(--divider-color, #e0e0e0)" vector-effect="non-scaling-stroke"/>${lines}</svg></div><div class="xl"><span>24 h ago</span><span>12 h ago</span><span>now</span></div><div class="legend">${legend}</div></div>`;
     }
 
     _onClick(event) {
@@ -971,11 +835,6 @@
       if (!button) return;
       if (button.dataset.action === "tab") {
         this._setTab(button.dataset.tab);
-        return;
-      }
-      if (button.dataset.action === "select") {
-        this._selected = button.dataset.room;
-        this._refresh();
         return;
       }
       if (button.dataset.action === "report") {

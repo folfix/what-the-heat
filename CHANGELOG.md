@@ -2,6 +2,17 @@
 
 Each version is also a GitHub release with the same notes, which Home Assistant shows when it offers the update.
 
+## 0.21.0
+
+- **The What the Heat page in its final layout.** It opens on the new **Rooms** tab:
+  - **Room targets first.** Every room, floor by floor from the top, with its temperature and the target to set with − and +. On a computer the list takes the page's full width.
+  - **What the sun does.** A map of how much full sun takes off each room's heat need, hour by hour of solar time.
+  - **Heat need and weather.** Each room's heat need at today's water, and what each degree colder than usual outside adds.
+  - **The last 24 hours.** One chart of every room around its own target, with a legend. Each room has the same colour here as in the list above.
+- The **Boiler room** tab stays as it was, with the heat pump, the circuits, every room's technical details and the full report.
+- The trial layouts A, B and C are gone. A tab chosen among them before opens as Rooms.
+- The page shows room names without a trailing "AUTO". The names in Home Assistant do not change.
+
 ## 0.20.1
 
 - The charts on the page scale to their data, from ±1 °C up to ±3 °C around the target (±1.5 to ±4 °C on a room's week). A reading beyond that leaves the chart and is cut off, instead of being drawn as a flat line along its edge.
