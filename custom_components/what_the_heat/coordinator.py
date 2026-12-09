@@ -287,7 +287,7 @@ class ZoneCoordinator(DataUpdateCoordinator[ZoneData]):
         if circuit is not None and circuit.data is not None and circuit.data.step.water is not None:
             water = circuit.data.step.water
             circuit_title = circuit.config_entry.title
-            supply = circuit.data.supply
+            supply = circuit.data.step.arriving
         outdoor = self._read_number(self._global.outdoor_entity)
         pv_w = self._read_power(self._global.pv_entity)
         sun = self._global.sun_share(pv_w, now_s)

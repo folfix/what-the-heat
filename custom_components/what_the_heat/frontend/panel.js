@@ -351,6 +351,7 @@
       const water = this._number(circuit, "circuit_water", 1);
       const valve = attributes.valve_setpoint;
       const neediest = attributes.neediest_room;
+      const correction = attributes.sensor_correction || 0;
       const askedLabel = mode === "active" ? "Asked of the valve" : mode === "observe" ? "Would ask of the valve" : "Set on the valve";
       const valveDiffers = mode === "active" && valve != null && setpoint && valve !== Number(setpoint.state);
       const name = escapeHtml(circuit.name);
@@ -361,9 +362,9 @@
             <span class="chip ${chip[0]}">${chip[1]}</span>
           </div>
           <div class="figures">
-            ${this._figure(asked === null ? "–" : `${asked} °C`, askedLabel)}
+            ${this._figure(asked === null ? "–" : `${asked} °C`, correction && attributes.water_aimed_at != null ? `${askedLabel}, by its sensor; water ${this._format(attributes.water_aimed_at, 1)} °C` : askedLabel)}
             ${valveDiffers ? this._figure(`${this._format(valve, 0)} °C`, "Valve now") : ""}
-            ${this._figure(water === null ? "–" : `${water} °C`, "Water into the floors")}
+            ${this._figure(water === null ? "–" : `${water} °C`, correction ? `Water into the floors, sensor ${correction > 0 ? "+" : ""}${this._format(correction, 1)} K` : "Water into the floors")}
             ${this._figure(neediest ? `${this._format(attributes.highest_duty, 0)}%` : "–", neediest ? `Valve opening, ${escapeHtml(neediest)}` : "Neediest room")}
           </div>
           ${problem ? `<p class="problems" role="alert">The mixing valve is not taking the setpoint.</p>` : ""}

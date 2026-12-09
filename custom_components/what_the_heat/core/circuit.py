@@ -4,6 +4,9 @@ The circuit looks for the lowest water temperature at which its neediest room st
 up, so that the loops stay open for long at low water. A room may be left out of that, such
 as a bathroom whose shortfall should not decide the water of the whole floor. While the heat
 pump is away heating hot water or defrosting, nothing is learned from the water or the rooms.
+A supply sensor that reads too low, such as one strapped on a pipe, gets a correction: the
+rooms and the heat source work with the corrected water, and the valve, which keeps working
+with its own reading, gets its setpoint lowered by the same amount.
 The rooms on it get the water the
 circuit measures, which scales their open time. While no room on it heats, the circuit is
 switched off, so that its pump does not run against closed loops.
@@ -69,6 +72,10 @@ class CircuitConfig:
     # After the circuit comes back on, its water needs this long to arrive, so the rooms keep
     # the water from before it went off.
     restart_s: float = 10 * 60.0
+    # Added to the supply sensor's reading. A change takes effect this many kelvin an hour, so
+    # that the rooms, which scale their open time by the water, can follow.
+    supply_offset: float = 0.0
+    offset_rate: float = 0.25
 
 
 class CircuitStatus(Enum):
@@ -86,9 +93,9 @@ class CircuitStep:
 
     mode: Mode
     status: CircuitStatus
-    setpoint: float | None  # what the circuit asks of the mixing valve
-    actual: float | None  # what the mixing valve is set to
-    water: float | None  # the water temperature the rooms on the circuit get
+    setpoint: float | None  # what the circuit asks of the mixing valve, by the valve's own reading
+    actual: float | None  # what the mixing valve is set to, by its own reading
+    water: float | None  # the water temperature the rooms on the circuit get, corrected
     below: bool
     highest_duty: float | None
     neediest: str | None
@@ -97,11 +104,14 @@ class CircuitStep:
     writes: int
     switch_command: bool | None = None  # switch the circuit on (True) or off (False) now
     wants_on: bool = True  # whether a room on the circuit needs it
+    offset: float = 0.0  # the correction of the supply sensor in force
+    arriving: float | None = None  # the water arriving at the floors now, corrected
 
     @property
     def need(self) -> float | None:
-        """Return the setpoint the heat source has to make possible."""
-        return self.setpoint if self.mode is not Mode.HANDBACK else self.actual
+        """Return the water the heat source has to make possible, corrected."""
+        setpoint = self.setpoint if self.mode is not Mode.HANDBACK else self.actual
+        return None if setpoint is None else setpoint + self.offset
 
 
 class CircuitRunner:
@@ -118,12 +128,14 @@ class CircuitRunner:
         mode: Mode = Mode.ACTIVE,
         setpoint: float | None = None,
         writes: int = 0,
+        offset: float = 0.0,
     ) -> None:
         self._config = config or CircuitConfig()
         self._mode = mode
         self._suspended = False
         self._setpoint = setpoint
         self._writes = writes
+        self._offset = offset  # moves towards the configured correction
         self._water = ExponentialFilter(self._config.water_smoothing_s)
         self._last_step_s: float | None = None
         self._last_supply_s: float | None = None
@@ -187,13 +199,33 @@ class CircuitRunner:
 
     def snapshot(self) -> dict:
         """Return the state worth keeping across a restart."""
-        return {"mode": self._mode.value, "setpoint": self._setpoint, "writes": self._writes}
+        return {"mode": self._mode.value, "setpoint": self._setpoint, "writes": self._writes, "offset": self._offset}
 
-    def _limits(self, device_min: float | None, device_max: float | None) -> tuple[float, float]:
+    def _limits(
+        self, device_min: float | None, device_max: float | None, max_water: float | None = None
+    ) -> tuple[float, float]:
+        """Return the lowest and highest setpoint, by the valve's own reading.
+
+        The circuit's limits and the highest allowed water are real water temperatures, so
+        the correction comes off them. The valve's own limits are by its reading already.
+        """
         config = self._config
-        low = config.min_setpoint if device_min is None else max(config.min_setpoint, device_min)
-        high = config.max_setpoint if device_max is None else min(config.max_setpoint, device_max)
+        top = config.max_setpoint if max_water is None else min(config.max_setpoint, max_water)
+        low = config.min_setpoint - self._offset
+        high = top - self._offset
+        if device_min is not None:
+            low = max(low, device_min)
+        if device_max is not None:
+            high = min(high, device_max)
         return low, max(low, high)
+
+    def _move_offset(self, step_s: float) -> None:
+        """Bring the correction in force towards the configured one, at its pace."""
+        config = self._config
+        allowed = config.offset_rate * step_s / 3600.0
+        change = max(-allowed, min(allowed, config.supply_offset - self._offset))
+        # Reaching the configured value, the change is exactly what is left.
+        self._offset = self._offset + change
 
     def _clamp(self, value: float, low: float, high: float) -> float:
         step = self._config.step
@@ -212,6 +244,7 @@ class CircuitRunner:
         heating: list[bool | None] | None = None,
         switch_on: bool | None = None,
         disturbed: bool = False,
+        max_water: float | None = None,
     ) -> CircuitStep:
         """Advance by one step.
 
@@ -222,11 +255,15 @@ class CircuitRunner:
         switch. `disturbed` is True while the heat pump is away heating hot water or
         defrosting, or recovering from it: the water and the rooms then say nothing about the
         setpoint, so the timers that raise it and that find it out of reach stand still.
+        `supply`, `actual` and the device limits are by the valve's own reading, and
+        `max_water` is the highest allowed real water temperature.
         """
         config = self._config
         dt_s = 0.0 if self._last_step_s is None else max(0.0, now_s - self._last_step_s)
         self._last_step_s = now_s
         step_s = min(dt_s, config.max_step_s)
+        self._move_offset(step_s)
+        offset = self._offset
         wants_on = self._wants_on(heating or [], step_s, switch_on)
         if switch_on and self._was_on is False:
             self._held_until_s = now_s + config.restart_s
@@ -238,7 +275,7 @@ class CircuitRunner:
             self._water.update(supply, dt_s if self._last_supply_s is not None else 0.0)
             self._last_supply_s = now_s
         fresh = held or (self._last_supply_s is not None and now_s - self._last_supply_s <= config.stale_s)
-        low, high = self._limits(device_min, device_max)
+        low, high = self._limits(device_min, device_max, max_water)
 
         if self._acting is Mode.HANDBACK:
             self._setpoint = actual
@@ -247,6 +284,7 @@ class CircuitRunner:
         elif self._setpoint is not None:
             self._setpoint = self._clamp(self._setpoint, low, high)
 
+        # By the valve's own reading, like its setpoint.
         water = self._water.value if fresh else (actual if actual is not None else self._setpoint)
         reference = actual if actual is not None else self._setpoint
         if not held and fresh and reference is not None and water is not None and water < reference - config.below_margin:
@@ -284,7 +322,7 @@ class CircuitRunner:
             status,
             self._setpoint,
             actual,
-            water,
+            None if water is None else water + offset,
             below,
             highest,
             neediest,
@@ -293,6 +331,8 @@ class CircuitRunner:
             self._writes,
             switch_command,
             wants_on,
+            offset,
+            None if supply is None else supply + offset,
         )
 
     def _wants_on(self, heating: list[bool | None], step_s: float, switch_on: bool | None) -> bool:

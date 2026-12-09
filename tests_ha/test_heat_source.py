@@ -8,6 +8,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry, async_
 
 from custom_components.what_the_heat.const import (
     CONF_BUFFER_ENTITY,
+    CONF_BUFFER_OFFSET,
     CONF_DEFROST_ENTITY,
     CONF_FIREPLACE_ENTITY,
     CONF_FIREPLACE_PUMP_ENTITY,
@@ -21,6 +22,7 @@ from custom_components.what_the_heat.const import (
     CONF_ROOMS,
     CONF_SETPOINT_ENTITY,
     CONF_SUPPLY_ENTITY,
+    CONF_SUPPLY_OFFSET,
     CONF_SWITCH_ENTITY,
     DOMAIN,
     KIND_CIRCUIT,
@@ -308,7 +310,9 @@ async def test_the_report_holds_the_circuits_and_the_heat_source(hass: HomeAssis
     columns = report["report"]["history_columns"]
     assert columns[HEAT_PUMP] == ["time", "state", "temperature", "current_temperature"]
     assert SUPPLY in columns and VALVE in columns and BUFFER in columns
-    assert columns[CIRCUIT_SETPOINT] == ["time", "state", "valve_setpoint", "highest_duty", "neediest_room"]
+    assert columns[CIRCUIT_SETPOINT] == [
+        "time", "state", "valve_setpoint", "water_aimed_at", "sensor_correction", "highest_duty", "neediest_room"
+    ]
     assert columns[THERMOSTAT] == ["time", "state", "current_temperature", "temperature", "hvac_action", "preset_mode"]
     assert columns["sensor.pilot_duty"] == ["time", "state", "credit"]
     assert columns["sensor.basement_status"] == ["time", "state", "wants_on"]
@@ -667,3 +671,35 @@ async def test_a_room_may_be_left_out_of_the_circuits_water(hass: HomeAssistant)
     demands = {demand.name: demand.raises_water for demand in circuit.runtime_data._demands()}
     assert demands == {"Bathroom": False, "Second": True}
 
+
+async def test_a_corrected_supply_sensor_gives_real_water_and_a_lower_valve_setpoint(
+    hass: HomeAssistant, hass_storage, set_value_calls, climate_calls
+) -> None:
+    set_valve(hass, setpoint=34.0, supply=32.0)
+    set_heat_pump(hass, "heat", 35)
+    hass.states.async_set(BUFFER, "34.5")
+    settings = await add_settings(hass, **{CONF_HEAT_PUMP_ENTITY: HEAT_PUMP, CONF_BUFFER_ENTITY: BUFFER, CONF_BUFFER_OFFSET: 2.5})
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Basement",
+        unique_id=f"circuit:{SUPPLY}",
+        data={CONF_KIND: KIND_CIRCUIT},
+        options={CONF_SUPPLY_ENTITY: SUPPLY, CONF_SETPOINT_ENTITY: VALVE, CONF_MIN_SETPOINT: 25, CONF_MAX_SETPOINT: 38, CONF_ROOMS: [], CONF_SUPPLY_OFFSET: 5.0},
+    )
+    entry.add_to_hass(hass)
+    key = f"{DOMAIN}.{entry.entry_id}"
+    # A circuit whose correction is already fully in force.
+    hass_storage[key] = {"version": 1, "minor_version": 1, "key": key, "data": {"runner": {"mode": "active", "setpoint": 34.0, "offset": 5.0}}}
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    # 38 °C of real water is 33 °C by the valve's sensor.
+    assert set_value_calls[-1].data == {"entity_id": VALVE, "value": 33.0}
+    assert float(hass.states.get(CIRCUIT_WATER).state) == pytest.approx(37.0)
+    assert hass.states.get(CIRCUIT_WATER).attributes["measured"] == 32.0
+    setpoint = hass.states.get(CIRCUIT_SETPOINT)
+    assert setpoint.attributes["water_aimed_at"] == 38.0
+    assert setpoint.attributes["sensor_correction"] == 5.0
+    await tick(hass, settings)
+    target = hass.states.get(TARGET)
+    assert target.attributes["need"] == 38.0
+    assert target.attributes["buffer_top"] == 37.0

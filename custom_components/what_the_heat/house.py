@@ -85,6 +85,11 @@ def read_heat_pump(hass: HomeAssistant, entity_id: str) -> HeatPumpReading:
     )
 
 
+def _corrected(value: float | None, offset: float) -> float | None:
+    """Add a sensor's correction to its reading."""
+    return None if value is None else value + offset
+
+
 class HouseCoordinator(DataUpdateCoordinator[HouseData]):
     """Runs the heat source every minute. Failures are logged and retried, never raised."""
 
@@ -141,12 +146,12 @@ class HouseCoordinator(DataUpdateCoordinator[HouseData]):
     async def _async_update_data(self) -> HouseData:
         settings = self.settings
         now_s = dt_util.utcnow().timestamp()
-        jacket = read_number(self.hass, settings.fireplace_entity)
+        jacket = _corrected(read_number(self.hass, settings.fireplace_entity), settings.fireplace_offset)
         fire_pump = self._read_on(settings.fireplace_pump_entity)
         fire = settings.fire.update(now_s, jacket, fire_pump) if settings.has_fireplace else None
         if fire:
             settings.save_soon()
-        buffer_top = read_number(self.hass, settings.buffer_entity)
+        buffer_top = _corrected(read_number(self.hass, settings.buffer_entity), settings.buffer_offset)
         hot_water_state = available_state(self.hass, settings.hot_water_entity)
         hot_water = None if hot_water_state is None else hot_water_state.state in HOT_WATER_STATES
         defrost = self._read_on(settings.defrost_entity)

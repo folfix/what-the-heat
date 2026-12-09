@@ -22,8 +22,10 @@ from homeassistant.helpers.storage import Store
 
 from .const import (
     CONF_BUFFER_ENTITY,
+    CONF_BUFFER_OFFSET,
     CONF_DEFROST_ENTITY,
     CONF_FIREPLACE_ENTITY,
+    CONF_FIREPLACE_OFFSET,
     CONF_FIREPLACE_PUMP_ENTITY,
     CONF_HEAT_PUMP_ENTITY,
     CONF_HOT_WATER_ENTITY,
@@ -69,6 +71,9 @@ class GlobalSettings:
         self.defrost_entity: str | None = None
         self.fireplace_entity: str | None = None
         self.fireplace_pump_entity: str | None = None
+        # Corrections added to the buffer top and fireplace sensors, in kelvin.
+        self.buffer_offset = 0.0
+        self.fireplace_offset = 0.0
         self.max_water = MAX_WATER_TEMPERATURE
         # Updated every minute by the shared settings entry while it runs.
         self.fire = FireDetector()
@@ -101,6 +106,8 @@ class GlobalSettings:
         self.defrost_entity = options.get(CONF_DEFROST_ENTITY) or None
         self.fireplace_entity = options.get(CONF_FIREPLACE_ENTITY) or None
         self.fireplace_pump_entity = options.get(CONF_FIREPLACE_PUMP_ENTITY) or None
+        self.buffer_offset = float(options.get(CONF_BUFFER_OFFSET) or 0.0)
+        self.fireplace_offset = float(options.get(CONF_FIREPLACE_OFFSET) or 0.0)
         # The setting can lower the highest water temperature, never raise it.
         self.max_water = min(MAX_WATER_TEMPERATURE, float(options.get(CONF_MAX_WATER) or MAX_WATER_TEMPERATURE))
         if self.pv_entity != self._sun_entity:
@@ -166,6 +173,8 @@ class GlobalSettings:
             CONF_DEFROST_ENTITY: self.defrost_entity,
             CONF_FIREPLACE_ENTITY: self.fireplace_entity,
             CONF_FIREPLACE_PUMP_ENTITY: self.fireplace_pump_entity,
+            CONF_BUFFER_OFFSET: self.buffer_offset,
+            CONF_FIREPLACE_OFFSET: self.fireplace_offset,
             CONF_MAX_WATER: self.max_water,
             "sun": self._sun.snapshot(),
             "fire": self.fire.snapshot(),

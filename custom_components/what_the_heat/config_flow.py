@@ -28,10 +28,12 @@ from homeassistant.helpers.selector import (
 
 from .const import (
     CONF_BUFFER_ENTITY,
+    CONF_BUFFER_OFFSET,
     CONF_CLOSED_PRESET,
     CONF_CLOSED_PRESET_ENTITY,
     CONF_DEFROST_ENTITY,
     CONF_FIREPLACE_ENTITY,
+    CONF_FIREPLACE_OFFSET,
     CONF_FIREPLACE_PUMP_ENTITY,
     CONF_HEAT_PUMP_ENTITY,
     CONF_HOT_WATER_ENTITY,
@@ -49,6 +51,7 @@ from .const import (
     CONF_ROOMS,
     CONF_SETPOINT_ENTITY,
     CONF_SUPPLY_ENTITY,
+    CONF_SUPPLY_OFFSET,
     CONF_SWITCH_ENTITY,
     CONF_TARGET,
     CONF_THERMOSTAT,
@@ -61,6 +64,7 @@ from .const import (
     DOMAIN,
     KIND_CIRCUIT,
     MAX_TARGET,
+    MAX_SENSOR_OFFSET,
     MAX_WATER_TEMPERATURE,
     MIN_TARGET,
     MIN_WATER_TEMPERATURE,
@@ -89,6 +93,19 @@ def _water() -> NumberSelector:
 
 _TEMPERATURE_SENSOR = EntitySelector(EntitySelectorConfig(domain="sensor", device_class=SensorDeviceClass.TEMPERATURE))
 
+
+def _offset() -> NumberSelector:
+    return NumberSelector(
+        NumberSelectorConfig(
+            min=-MAX_SENSOR_OFFSET,
+            max=MAX_SENSOR_OFFSET,
+            step=0.1,
+            mode=NumberSelectorMode.BOX,
+            unit_of_measurement=UnitOfTemperature.KELVIN,
+        )
+    )
+
+
 SHARED_SCHEMA = vol.Schema(
     {
         vol.Optional(CONF_OUTDOOR_ENTITY): _TEMPERATURE_SENSOR,
@@ -96,9 +113,11 @@ SHARED_SCHEMA = vol.Schema(
         vol.Optional(CONF_HEAT_PUMP_ENTITY): EntitySelector(EntitySelectorConfig(domain=CLIMATE_DOMAIN)),
         vol.Optional(CONF_MAX_WATER, default=MAX_WATER_TEMPERATURE): _water(),
         vol.Optional(CONF_BUFFER_ENTITY): _TEMPERATURE_SENSOR,
+        vol.Optional(CONF_BUFFER_OFFSET): _offset(),
         vol.Optional(CONF_HOT_WATER_ENTITY): EntitySelector(EntitySelectorConfig(domain=["sensor", BINARY_SENSOR_DOMAIN])),
         vol.Optional(CONF_DEFROST_ENTITY): EntitySelector(EntitySelectorConfig(domain=BINARY_SENSOR_DOMAIN)),
         vol.Optional(CONF_FIREPLACE_ENTITY): _TEMPERATURE_SENSOR,
+        vol.Optional(CONF_FIREPLACE_OFFSET): _offset(),
         vol.Optional(CONF_FIREPLACE_PUMP_ENTITY): EntitySelector(
             EntitySelectorConfig(domain=[BINARY_SENSOR_DOMAIN, "switch"])
         ),
@@ -173,6 +192,7 @@ def _circuit_fields(hass: HomeAssistant) -> dict[Any, Any]:
     ]
     return {
         vol.Required(CONF_SUPPLY_ENTITY): _TEMPERATURE_SENSOR,
+        vol.Optional(CONF_SUPPLY_OFFSET): _offset(),
         vol.Optional(CONF_SETPOINT_ENTITY): EntitySelector(
             EntitySelectorConfig(domain=["number", "input_number", CLIMATE_DOMAIN])
         ),

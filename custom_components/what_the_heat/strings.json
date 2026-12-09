@@ -21,9 +21,11 @@
           "heat_pump_entity": "Heat pump",
           "max_water_temperature": "Highest water temperature",
           "buffer_top_entity": "Buffer top temperature sensor",
+          "buffer_top_offset": "Buffer top sensor correction",
           "hot_water_entity": "Hot water heating sensor",
           "defrost_entity": "Heat pump defrost sensor",
           "fireplace_entity": "Fireplace water jacket temperature sensor",
+          "fireplace_offset": "Fireplace sensor correction",
           "fireplace_pump_entity": "Fireplace pump",
           "report_entities": "Other entities in the full report"
         },
@@ -33,9 +35,11 @@
           "heat_pump_entity": "The heat pump's climate entity. While there are circuits, it is switched to heat mode and asked for the water the circuits need, and it goes back to auto mode, its own weather curve, when the integration stops or is handed back. Leave it empty to keep the heat pump on its own.",
           "max_water_temperature": "Never exceeded, by the heat pump or by any circuit. It protects the floors. At most 38 °C.",
           "buffer_top_entity": "The temperature at the top of the buffer. While the fireplace burns and the buffer is warm enough, the heat pump waits.",
+          "buffer_top_offset": "Added to the buffer top sensor's reading, for a sensor loose in its well or strapped on a pipe. Empty for none.",
           "hot_water_entity": "On, or tank for a three-way valve sensor, while the heat pump heats domestic hot water. The circuits may fall short then and for 30 minutes after, which says nothing about the margin or the circuits' setpoints.",
           "defrost_entity": "On while the heat pump defrosts. Like hot water heating, a defrost sends cold water into the buffer for a while: the circuits may fall short then and for 30 minutes after, which says nothing about the margin or the circuits' setpoints.",
           "fireplace_entity": "A fireplace with a water jacket. A quickly warming jacket means a fire has been lit.",
+          "fireplace_offset": "Added to the fireplace water jacket sensor's reading. Empty for none.",
           "fireplace_pump_entity": "On while the pump carries heat from the fireplace to the buffer.",
           "report_entities": "Not used for control. Their history goes into the full report, to explain what the rooms do: window sensors, a second thermometer, the power of a computer in a room or anything else."
         }
@@ -68,6 +72,7 @@
         "data": {
           "name": "Circuit name",
           "supply_entity": "Supply temperature sensor",
+          "supply_offset": "Supply sensor correction",
           "setpoint_entity": "Mixing valve setpoint",
           "min_setpoint": "Lowest setpoint",
           "max_setpoint": "Highest setpoint",
@@ -76,6 +81,7 @@
         },
         "data_description": {
           "supply_entity": "The water going into the floors of this circuit. The rooms on it get this water temperature.",
+          "supply_offset": "Added to the supply sensor's reading, for a sensor that reads too low (a positive value) or too high, such as one strapped on a pipe without paste or insulation. The rooms and the heat pump work with the corrected water. The mixing valve keeps working with its own reading, so the setpoint sent to it is lower by the same amount. A change takes effect gradually, 0.25 K an hour, so that the rooms can follow. Empty for none.",
           "setpoint_entity": "The number entity that sets the mixing valve, or a thermostat entity whose target temperature does. Without it the circuit only measures.",
           "min_setpoint": "The circuit never asks for cooler water.",
           "max_setpoint": "The circuit never asks for warmer water. The highest water temperature in the shared settings applies as well.",
@@ -131,9 +137,11 @@
           "heat_pump_entity": "Heat pump",
           "max_water_temperature": "Highest water temperature",
           "buffer_top_entity": "Buffer top temperature sensor",
+          "buffer_top_offset": "Buffer top sensor correction",
           "hot_water_entity": "Hot water heating sensor",
           "defrost_entity": "Heat pump defrost sensor",
           "fireplace_entity": "Fireplace water jacket temperature sensor",
+          "fireplace_offset": "Fireplace sensor correction",
           "fireplace_pump_entity": "Fireplace pump",
           "report_entities": "Other entities in the full report"
         },
@@ -143,9 +151,11 @@
           "heat_pump_entity": "The heat pump's climate entity. While there are circuits, it is switched to heat mode and asked for the water the circuits need, and it goes back to auto mode, its own weather curve, when the integration stops or is handed back. Leave it empty to keep the heat pump on its own.",
           "max_water_temperature": "Never exceeded, by the heat pump or by any circuit. It protects the floors. At most 38 °C.",
           "buffer_top_entity": "The temperature at the top of the buffer. While the fireplace burns and the buffer is warm enough, the heat pump waits.",
+          "buffer_top_offset": "Added to the buffer top sensor's reading, for a sensor loose in its well or strapped on a pipe. Empty for none.",
           "hot_water_entity": "On, or tank for a three-way valve sensor, while the heat pump heats domestic hot water. The circuits may fall short then and for 30 minutes after, which says nothing about the margin or the circuits' setpoints.",
           "defrost_entity": "On while the heat pump defrosts. Like hot water heating, a defrost sends cold water into the buffer for a while: the circuits may fall short then and for 30 minutes after, which says nothing about the margin or the circuits' setpoints.",
           "fireplace_entity": "A fireplace with a water jacket. A quickly warming jacket means a fire has been lit.",
+          "fireplace_offset": "Added to the fireplace water jacket sensor's reading. Empty for none.",
           "fireplace_pump_entity": "On while the pump carries heat from the fireplace to the buffer.",
           "report_entities": "Not used for control. Their history goes into the full report, to explain what the rooms do: window sensors, a second thermometer, the power of a computer in a room or anything else."
         }
@@ -154,6 +164,7 @@
         "title": "Circuit settings",
         "data": {
           "supply_entity": "Supply temperature sensor",
+          "supply_offset": "Supply sensor correction",
           "setpoint_entity": "Mixing valve setpoint",
           "min_setpoint": "Lowest setpoint",
           "max_setpoint": "Highest setpoint",
@@ -162,6 +173,7 @@
         },
         "data_description": {
           "supply_entity": "The water going into the floors of this circuit. The rooms on it get this water temperature.",
+          "supply_offset": "Added to the supply sensor's reading, for a sensor that reads too low (a positive value) or too high, such as one strapped on a pipe without paste or insulation. The rooms and the heat pump work with the corrected water. The mixing valve keeps working with its own reading, so the setpoint sent to it is lower by the same amount. A change takes effect gradually, 0.25 K an hour, so that the rooms can follow. Empty for none.",
           "setpoint_entity": "The number entity that sets the mixing valve, or a thermostat entity whose target temperature does. Without it the circuit only measures.",
           "min_setpoint": "The circuit never asks for cooler water.",
           "max_setpoint": "The circuit never asks for warmer water. The highest water temperature in the shared settings applies as well.",

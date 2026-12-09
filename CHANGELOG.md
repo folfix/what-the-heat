@@ -2,6 +2,20 @@
 
 Each version is also a GitHub release with the same notes, which Home Assistant shows when it offers the update.
 
+## 0.18.0
+
+- **Sensor corrections.** A circuit has a new setting, **Supply sensor correction**, and the shared settings have corrections for the buffer top and fireplace sensors. Each is a number of kelvin added to the sensor's reading, for a sensor that reads too low or too high.
+  - The TECH i-3 can calibrate only its outdoor sensor. Its circuit sensors are strapped on the pipes, and its buffer sensors sit loose in their wells, so they read 2-5 K low.
+  - With a correction, the rooms, the heat pump and the circuit's limits work with the real water. The mixing valve keeps regulating by its own sensor, so the setpoint sent to it is lower by the correction. 38 °C of real water therefore stays the highest, also while the fire heats the buffer.
+  - The TECH entities keep showing what the controller's panel shows. The circuit's **Water temperature** shows the corrected water, with the sensor's own reading as `measured`.
+  - A new or changed correction comes in gradually, 0.25 K an hour, so that the rooms, which scale their open time by the water, can follow.
+- The sidebar page shows a circuit's correction and the real water its valve setpoint aims at.
+- This version also brings everything from 0.17.0: rooms that do not raise their circuit's water, the heat pump's water in tenths of a degree, a margin that settles lower, and the defrost sensor.
+- **After updating:**
+  - set the supply correction of each circuit with Configure, and the buffer top correction in the shared settings;
+  - switch **Raises the circuit's water** off for the bathrooms and toilets;
+  - choose the defrost sensor.
+
 ## 0.17.0
 
 - **Rooms that do not raise the water.** A room has a new setting, **Raises the circuit's water**, under Configure. Switched off, the room still gets all the opening it asks for. But its shortfall no longer makes its circuit's water warmer, and no longer keeps that water from coming down.

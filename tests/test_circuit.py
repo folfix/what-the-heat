@@ -81,6 +81,34 @@ class CircuitTest(unittest.TestCase):
         self.assertFalse(step.below)
         self.assertEqual(step.status, CircuitStatus.NORMAL)
 
+    def test_a_sensor_correction_comes_in_gradually(self) -> None:
+        circuit = CircuitRunner(CircuitConfig(supply_offset=5.0))
+        step, actual = run(circuit, [FINE], 1.0, supply=31.0)
+        self.assertAlmostEqual(step.offset, 0.25)
+        self.assertAlmostEqual(step.water, 31.25, places=1)
+        step, actual = run(circuit, [FINE], 20.0, supply=31.0, actual=actual, start_s=HOUR)
+        self.assertEqual(step.offset, 5.0)
+        # The rooms and the heat source get the corrected water, the valve its own setpoint.
+        self.assertAlmostEqual(step.water, 36.0, places=1)
+        self.assertEqual(step.arriving, 36.0)
+        self.assertEqual(step.setpoint, 32.0)
+        self.assertEqual(step.need, 37.0)
+
+    def test_the_limits_hold_for_the_real_water(self) -> None:
+        circuit = CircuitRunner(CircuitConfig(supply_offset=5.0, max_setpoint=38.0), setpoint=35.0, offset=5.0)
+        step = circuit.step(0.0, [FINE], 30.0, 35.0)
+        self.assertEqual(step.setpoint, 33.0)
+        self.assertEqual(step.command, 33.0)
+        self.assertEqual(step.need, 38.0)
+        step = circuit.step(60.0, [FINE], 30.0, 33.0, max_water=36.0)
+        self.assertEqual(step.setpoint, 31.0)
+        low = CircuitRunner(CircuitConfig(supply_offset=5.0, min_setpoint=25.0), setpoint=18.0, offset=5.0).step(0.0, [], 20.0, 18.0)
+        self.assertEqual(low.setpoint, 20.0)
+
+    def test_the_correction_in_force_survives_a_restart(self) -> None:
+        circuit = CircuitRunner(CircuitConfig(supply_offset=5.0), offset=2.0)
+        self.assertEqual(CircuitRunner(CircuitConfig(supply_offset=5.0), **{k: v for k, v in circuit.snapshot().items() if k != "mode"}).step(0.0, [FINE], 30.0, 32.0).offset, 2.0)
+
     def test_a_full_room_at_its_target_is_left_alone(self) -> None:
         step, _ = run(CircuitRunner(), [RoomDemand("full", 100.0, 0.1)], 4.0)
         self.assertEqual(step.setpoint, 32.0)

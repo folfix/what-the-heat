@@ -203,6 +203,9 @@ def _circuit_attributes(data: CircuitData) -> dict[str, Any]:
     step = data.step
     return {
         "valve_setpoint": step.actual,
+        # The setpoint is by the valve's own reading; the water it aims at is corrected.
+        "water_aimed_at": None if step.setpoint is None else round(step.setpoint + step.offset, 2),
+        "sensor_correction": round(step.offset, 2),
         "highest_duty": None if step.highest_duty is None else round(step.highest_duty, 1),
         "neediest_room": step.neediest,
         "room_devices": list(data.room_devices),

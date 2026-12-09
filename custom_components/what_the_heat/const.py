@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 DOMAIN = "what_the_heat"
-VERSION = "0.17.0"
+VERSION = "0.18.0"
 PLATFORMS = ["binary_sensor", "button", "climate", "number", "select", "sensor", "switch"]
 # A circuit has fewer entities than a room, and the shared settings add the control switch.
 CIRCUIT_PLATFORMS = ["binary_sensor", "select", "sensor"]
@@ -50,6 +50,11 @@ CONF_MIN_SETPOINT = "min_setpoint"
 CONF_MAX_SETPOINT = "max_setpoint"
 CONF_ROOMS = "rooms"
 CONF_SWITCH_ENTITY = "switch_entity"
+# Corrections added to sensors that read too low or too high, in kelvin.
+CONF_SUPPLY_OFFSET = "supply_offset"
+CONF_BUFFER_OFFSET = "buffer_top_offset"
+CONF_FIREPLACE_OFFSET = "fireplace_offset"
+MAX_SENSOR_OFFSET = 10.0
 # The single-entity settings that follow a renamed entity ID.
 SHARED_ENTITY_KEYS = (
     CONF_OUTDOOR_ENTITY,

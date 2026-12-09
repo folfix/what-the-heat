@@ -42,7 +42,7 @@
     heat_source_problem: "binary_sensor", fire: "binary_sensor", control: "switch",
   };
   const CIRCUITS = [
-    { id: "basement", name: "Lower floor", mode: "active", setpoint: 33, valve: 32, water: 31.4, status: "normal", rooms: ["kitchen", "office"], neediest: "Old Kitchen", highest: 100, writes: 4, problem: false },
+    { id: "basement", name: "Lower floor", mode: "active", setpoint: 29, valve: 29, water: 33.9, correction: 5, status: "normal", rooms: ["kitchen", "office"], neediest: "Old Kitchen", highest: 100, writes: 4, problem: false },
     { id: "ground", name: "Ground floor", mode: "observe", setpoint: 31, valve: 32, water: 31.9, status: "below_setpoint", rooms: ["bedroom"], neediest: "A bedroom with a really quite long name that has to wrap", highest: 64, writes: 0, problem: false },
   ];
   const SOURCE = { control: "on", mode: "active", target: 25, status: "fire", need: 33, margin: 2.5, buffer: 35.2, water: 34.6, hotWater: false, defrost: false, disturbed: true, fire: "on", jacket: 52, writes: 7, problem: false };
@@ -68,7 +68,7 @@
   };
   const circuitState = (circuit, key) => {
     const base = { last_updated: String(Date.now()), attributes: {} };
-    if (key === "circuit_setpoint") return { ...base, state: String(circuit.setpoint), attributes: { valve_setpoint: circuit.valve, highest_duty: circuit.highest, neediest_room: circuit.neediest, room_devices: circuit.rooms } };
+    if (key === "circuit_setpoint") return { ...base, state: String(circuit.setpoint), attributes: { valve_setpoint: circuit.valve, water_aimed_at: circuit.setpoint + (circuit.correction || 0), sensor_correction: circuit.correction || 0, highest_duty: circuit.highest, neediest_room: circuit.neediest, room_devices: circuit.rooms } };
     if (key === "circuit_problem") return { ...base, state: circuit.problem ? "on" : "off", attributes: { reasons: [] } };
     const value = { circuit_mode: circuit.mode, circuit_water: circuit.water, circuit_status: circuit.status, circuit_writes: circuit.writes }[key];
     return { ...base, state: String(value) };

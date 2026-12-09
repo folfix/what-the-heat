@@ -36,6 +36,7 @@ from .const import (
     CONF_ROOMS,
     CONF_SETPOINT_ENTITY,
     CONF_SUPPLY_ENTITY,
+    CONF_SUPPLY_OFFSET,
     CONF_SWITCH_ENTITY,
     DEFAULT_MIN_SETPOINT,
     DEFAULT_RAISES_WATER,
@@ -64,7 +65,7 @@ class CircuitData:
     """The latest state of a circuit, for the entities and the rooms on it."""
 
     step: CircuitStep
-    supply: float | None  # the latest measurement, unsmoothed
+    supply: float | None  # the latest measurement, unsmoothed and uncorrected, as the sensor reads
     rooms: tuple[str, ...]  # the configuration entries of the rooms on the circuit
     room_devices: tuple[str, ...]  # their devices, for the sidebar page
 
@@ -110,7 +111,9 @@ class CircuitCoordinator(DataUpdateCoordinator[CircuitData]):
         self._settings = settings
         highest = min(float(config.get(CONF_MAX_SETPOINT) or MAX_WATER_TEMPERATURE), MAX_WATER_TEMPERATURE)
         lowest = min(float(config.get(CONF_MIN_SETPOINT) or DEFAULT_MIN_SETPOINT), highest)
-        self.circuit_config = CircuitConfig(min_setpoint=lowest, max_setpoint=highest)
+        self.circuit_config = CircuitConfig(
+            min_setpoint=lowest, max_setpoint=highest, supply_offset=float(config.get(CONF_SUPPLY_OFFSET) or 0.0)
+        )
         self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}")
         self.runner: CircuitRunner
         self._last_save_s = dt_util.utcnow().timestamp()
@@ -124,6 +127,7 @@ class CircuitCoordinator(DataUpdateCoordinator[CircuitData]):
             Mode(stored.get("mode", Mode.ACTIVE.value)),
             setpoint=stored.get("setpoint"),
             writes=stored.get("writes", 0),
+            offset=stored.get("offset", 0.0),
         )
 
     def snapshot(self) -> dict[str, Any]:
@@ -204,19 +208,21 @@ class CircuitCoordinator(DataUpdateCoordinator[CircuitData]):
             supply,
             actual,
             device_min=device_min,
-            # The highest water temperature of the shared settings applies at once when it changes.
-            device_max=min(self._settings.max_water, device_max or MAX_WATER_TEMPERATURE),
+            device_max=device_max,
             heating=self._heating(),
             switch_on=self._switch_on(),
             disturbed=self._settings.heat_source_disturbed,
+            # The highest water temperature of the shared settings applies at once when it changes.
+            max_water=min(self._settings.max_water, MAX_WATER_TEMPERATURE),
         )
         LOGGER.debug(
-            "%s: mode=%s status=%s supply=%s water=%s actual=%s setpoint=%s highest=%s (%s) below=%s command=%s "
-            "wants_on=%s switch=%s",
+            "%s: mode=%s status=%s supply=%s offset=%s water=%s actual=%s setpoint=%s highest=%s (%s) below=%s "
+            "command=%s wants_on=%s switch=%s",
             self._supply_entity,
             step.mode.value,
             step.status.value,
             supply,
+            step.offset,
             step.water,
             actual,
             step.setpoint,
