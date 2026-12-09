@@ -2,6 +2,16 @@
 
 Each version is also a GitHub release with the same notes, which Home Assistant shows when it offers the update.
 
+## 0.20.0
+
+- **Three layouts of the What the Heat page to compare.** The page has tabs now, and the one you choose is kept in the browser:
+  - **A · Thermostats**: a card per room, floor by floor, with the temperature, the target to set, its last 24 hours against the target band, and its time in band today. Below the cards, one table of what each room learned: its heat need, what full sun takes off, what each degree colder adds, and how much data that comes from.
+  - **B · Floors**: each floor with its targets and a chart of its rooms around their own targets over the last day. Below, a map of what the sun does to each room hour by hour, and the rooms' heat need with their weather sensitivity.
+  - **C · Rooms**: a short list to set the targets, and one room in detail: what it learned in words, today's figures, its last 7 days, its sun curve and its heat need over the last 30 days.
+  - **Boiler room**: the page as it was, with the heat pump, the circuits and every room's technical details.
+- None of the layouts shows whether a valve is open. What the sun and the weather do is shown as a share of each room's heat need, so it does not change with the water temperature.
+- The sun sensor of each room now carries the learned hourly sun profile as an attribute.
+
 ## 0.19.0
 
 - **A circuit's lowering threshold is a setting.** It is called **Lower the water below this opening**, under Configure on the circuit, 50-90%, 70% by default. The circuit lowers its water by 1 °C after the neediest room has wanted less opening than this for 3 hours.

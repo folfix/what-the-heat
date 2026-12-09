@@ -56,6 +56,9 @@ def _sun_attributes(data: ZoneData) -> dict[str, Any]:
         "sun_pct": None if data.sun is None else round(data.sun * 100.0, 1),
         "sunny_days": learned.sunny_days,
         "active": learned.sun_active,
+        # For each solar hour, how much less heat full sun leaves the room needing, in the
+        # integral's percent, for the sidebar page.
+        "profile": [round(value, 1) for value in learned.sun_profile],
     }
 
 
