@@ -116,6 +116,11 @@ class RunnerConfig:
     min_target: float = 5.0
     max_target: float = 30.0
     target_step: float = 0.5
+    # While nobody is at home, no room is kept warmer than this (owner decision, 2026-12-11).
+    away_target: float = 17.0
+    # Afterwards a room learns again once it is this close to its target, or after this long.
+    recovered_within: float = 0.5
+    max_recovery_s: float = 48 * 3600.0
 
 
 @dataclass(frozen=True)
@@ -181,6 +186,10 @@ class ZoneRunner:
     While the fireplace burns, it learns how much less heat it
     needs then, and the learning of the sun and the weather pauses, since the fire would
     pass for either.
+
+    While the house is away, the room is kept at the away target, unless its own target is
+    lower. Its own target stays as it is, and applies again afterwards. Until the room is
+    back near it, nothing is learned: a room cooling down would pass for one the sun warms.
     """
 
     def __init__(
@@ -197,10 +206,16 @@ class ZoneRunner:
         solar: dict | None = None,
         outdoor: dict | None = None,
         fire: dict | None = None,
+        away: bool = False,
+        recovery_s: float | None = None,
     ) -> None:
         self._config = config or RunnerConfig()
         self._mode = mode
         self._suspended = False
+        self._target = self._config.zone.target
+        self._away = away
+        # How long ago the house stopped being away, until the room is back near its target.
+        self._recovery_s = None if away else recovery_s
         self._controller = ZoneController(self._config.zone, integral, carry_s, start_s)
         self._watchdog = ValveWatchdog(self._config.watchdog)
         self._heating_share = ExponentialFilter(self._config.heating_share_time_constant_s)
@@ -231,12 +246,30 @@ class ZoneRunner:
 
     @property
     def target(self) -> float:
-        """Return the target temperature."""
-        return self._controller.target
+        """Return the room's own target temperature, which being away does not change."""
+        return self._target
 
     @target.setter
     def target(self, value: float) -> None:
-        self._controller.target = value
+        self._target = value
+        self._controller.target = self.effective_target
+
+    @property
+    def effective_target(self) -> float:
+        """Return the temperature the room is kept at: its target, or less while away."""
+        if self._away and self._acting is not Mode.OBSERVE:
+            return min(self._target, self._config.away_target)
+        return self._target
+
+    @property
+    def away(self) -> bool:
+        """Return whether the house is away."""
+        return self._away
+
+    @property
+    def learning_paused(self) -> bool:
+        """Return whether the room learns nothing, because the house is away or it recovers from it."""
+        return self._acting is not Mode.OBSERVE and (self._away or self._recovery_s is not None)
 
     @property
     def colder_than_usual(self) -> float | None:
@@ -274,6 +307,13 @@ class ZoneRunner:
         self._preset_sent = {}
         self._heat_mode_tries = 0
         self._next_heat_mode_s = 0.0
+
+    def set_away(self, away: bool) -> None:
+        """Keep the room at the away target, or bring it back to its own."""
+        if away == self._away:
+            return
+        self._away = away
+        self._recovery_s = None if away else 0.0
 
     def set_mode(self, mode: Mode) -> None:
         """Change who is in charge of the thermostat."""
@@ -313,7 +353,7 @@ class ZoneRunner:
             integral, source, seconds = self._observed_integral(), "thermostat", self._observed_s
         demand = None
         if integral is not None and seconds >= config.min_learning_s:
-            scale = self._controller.gain_scale(self._controller.target, self._last_water)
+            scale = self._controller.gain_scale(self._target, self._last_water)
             demand = min(100.0, integral * scale)
         solar = self._solar
         return LearnedState(
@@ -332,7 +372,9 @@ class ZoneRunner:
         """Return the state worth keeping across a restart."""
         return {
             "mode": self._mode.value,
-            "target": self._controller.target,
+            "target": self._target,
+            "away": self._away,
+            "recovery_s": self._recovery_s,
             "heating_share": self._heating_share.value,
             "observed_s": self._observed_s,
             "learned_s": self._learned_s,
@@ -369,6 +411,8 @@ class ZoneRunner:
         writes_before = self._writes
         target_before = self.target
         changed, settling = self._follow_thermostat(now_s, reading)
+        self._controller.target = self.effective_target
+        paused = self.learning_paused
         self._outdoor.update(outdoor, dt_s)
         self._controller.set_device_limits(reading.min_temp, reading.max_temp, reading.setpoint_step)
         decision = self._controller.step(
@@ -379,18 +423,21 @@ class ZoneRunner:
             outdoor=self._outdoor.feedforward(),
             fire=self._fire.feedforward(fire),
             supply=supply,
+            hold=paused,
         )
-        self._track_heating(reading, water_temperature, dt_s)
+        self._track_heating(reading, water_temperature, 0.0 if paused else dt_s)
+        self._track_recovery(decision, dt_s)
         step_s = min(dt_s, self._config.zone.max_integration_step_s)
         if self._acting is Mode.ACTIVE and decision.learning:
             self._learned_s += step_s
             # Only time when the integral could move teaches the weight, as it does the integral.
             if not fire_recent:
                 self._outdoor.learn(self.target - decision.temperature, step_s, sun)
-        if self._acting is Mode.ACTIVE and reading.temperature is not None and decision.temperature is not None:
+        learns = self._acting is Mode.ACTIVE and not paused
+        if learns and reading.temperature is not None and decision.temperature is not None:
             # Also while the valve is closed: a room the fire overheats then should close earlier next time.
             self._fire.learn(self.target - decision.temperature, step_s, fire)
-        if self._acting is Mode.ACTIVE and date is not None and hour is not None:
+        if learns and date is not None and hour is not None:
             deviation = None if reading.temperature is None or decision.temperature is None else decision.temperature - self.target
             self._solar.add(date, hour, step_s, sun, None if fire_recent else deviation)
 
@@ -441,6 +488,9 @@ class ZoneRunner:
         commanded = self._watchdog.commanded
         if commanded is None:
             return False
+        if (self._away or self._recovery_s is not None) and abs(setpoint - self._config.away_target) < 0.01:
+            # Handed back while away, for want of readings. It must not become the room's own target.
+            return False
         if abs(setpoint - commanded) < 0.01:
             # Read straight after a write it may be an optimistic value, so it counts only later.
             if self._watchdog.settled(now_s, self._config.confirm_after_s) and self._in_own_preset(reading):
@@ -454,7 +504,7 @@ class ZoneRunner:
         if not self._confirmed:
             return False
         # A command that did not arrive, or the plain target handed back before.
-        known = (self._previous_commanded, self._controller.target)
+        known = (self._previous_commanded, self._controller.target, self._target)
         return not any(value is not None and abs(setpoint - value) < 0.01 for value in known)
 
     def _uses_presets(self) -> bool:
@@ -475,6 +525,18 @@ class ZoneRunner:
         self.target = target
         return True
 
+    def _track_recovery(self, decision: ZoneDecision, dt_s: float) -> None:
+        """Learn again once the room is back near its target after being away."""
+        if self._recovery_s is None:
+            return
+        self._recovery_s += dt_s
+        config = self._config
+        temperature = decision.temperature
+        if temperature is not None and temperature >= self._target - config.recovered_within:
+            self._recovery_s = None
+        elif self._recovery_s >= config.max_recovery_s:
+            self._recovery_s = None
+
     def _track_heating(self, reading: ThermostatReading, water_temperature: float | None, dt_s: float) -> None:
         is_heating = reading.is_heating
         if is_heating is not None:
@@ -492,7 +554,7 @@ class ZoneRunner:
         temperature = self._last_temperature
         if share is None or temperature is None or self._observed_s < config.min_learning_s:
             return None
-        if abs(self._controller.target - temperature) > config.seed_max_error:
+        if abs(self._target - temperature) > config.seed_max_error:
             return None
         return share * 100.0 / self._controller.gain_scale(temperature, self._last_water)
 

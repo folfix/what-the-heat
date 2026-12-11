@@ -2,6 +2,15 @@
 
 Each version is also a GitHub release with the same notes, which Home Assistant shows when it offers the update.
 
+## 0.23.0
+
+- **Away mode.** A new **Away** switch on the What the Heat device, for trips and holidays:
+  - every room is kept at 17 °C, or at its own target if that is lower;
+  - each room remembers its own target and goes back to it when you switch Away off. You can still change the targets meanwhile, and they apply afterwards;
+  - nothing is learned, so a cooling house does not spoil what the rooms know about the sun. A room learns again once it is back within 0.5 °C of its target, or after two days at most.
+- The page says when Away is on, and has a button to end it.
+- Switch it off a day or so before you return, or let an automation do it, because the floors need that long to warm the house up.
+
 ## 0.22.1
 
 - **A change of the shared settings no longer switches the heat pump to its weather curve.** Saving them reloads them, and until now that handed the heat pump back to Heat/Cool for about a minute before taking it again. Now it stays in heat mode at its last water temperature, as on a restart, and control resumes within a minute.

@@ -376,6 +376,9 @@
     "switch": {
       "control": {
         "name": "Control"
+      },
+      "away": {
+        "name": "Away"
       }
     }
   }

@@ -1,4 +1,4 @@
-"""The control switch: What the Heat on or off as a whole, for when anything goes wrong."""
+"""The switches of the whole house: control, for when anything goes wrong, and away."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .const import is_settings_entry
 from .entity import HouseEntity
 from .house import HouseCoordinator
-from .settings import async_set_control
+from .settings import async_set_away, async_set_control
 
 
 async def async_setup_entry(
@@ -20,9 +20,9 @@ async def async_setup_entry(
     entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Add the control switch, which belongs to the shared settings."""
+    """Add the switches, which belong to the shared settings."""
     if is_settings_entry(entry):
-        async_add_entities([ControlSwitch(entry.runtime_data)])
+        async_add_entities([ControlSwitch(entry.runtime_data), AwaySwitch(entry.runtime_data)])
 
 
 class ControlSwitch(HouseEntity, SwitchEntity):
@@ -49,3 +49,31 @@ class ControlSwitch(HouseEntity, SwitchEntity):
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Hand everything back and stop controlling."""
         await async_set_control(self.hass, False)
+
+
+class AwaySwitch(HouseEntity, SwitchEntity):
+    """On while nobody is at home.
+
+    Every room is then kept at the away target, or at its own if that is lower, and learns
+    nothing. Switching it off brings each room back to its own target, which it kept.
+    """
+
+    _attr_icon = "mdi:bag-suitcase"
+
+    def __init__(self, coordinator: HouseCoordinator) -> None:
+        super().__init__(coordinator, "away")
+
+    @property
+    def is_on(self) -> bool:
+        """Return whether the house is away."""
+        return self.coordinator.settings.away
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Let the rooms cool down to the away target."""
+        await async_set_away(self.hass, True)
+        self.async_write_ha_state()
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Bring the rooms back to their own targets."""
+        await async_set_away(self.hass, False)
+        self.async_write_ha_state()

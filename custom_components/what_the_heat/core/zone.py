@@ -150,13 +150,15 @@ class ZoneController:
         outdoor: float = 0.0,
         fire: float = 0.0,
         supply: float | None = None,
+        hold: bool = False,
     ) -> ZoneDecision:
         """Advance the controller and return its decision.
 
         `sun`, `outdoor` and `fire` are learned changes of the controller output, in the same
         percent as the integral: less heat for the sun and for a burning fire, and more or
         less for the weather. `supply` is the water arriving at the floor now, which may
-        differ from `water_temperature`, the steady water the duty is worked out for.
+        differ from `water_temperature`, the steady water the duty is worked out for. `hold`
+        leaves the integral as it is, at a time that says nothing about the steady demand.
         """
         config = self._config
         dt_s = 0.0 if self._last_step_s is None else now_s - self._last_step_s
@@ -168,7 +170,7 @@ class ZoneController:
         error = self._target - temperature
         # Outside the setpoint band the thermostat acts on its own, so the controller's
         # output has no effect and must not build up in the integral.
-        in_control = abs(error) <= self._valve.authority
+        in_control = abs(error) <= self._valve.authority and not hold
         scale = self.gain_scale(temperature, water_temperature)
         output = self._pid.update(
             error,

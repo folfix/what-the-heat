@@ -258,6 +258,8 @@ class ZoneCoordinator(DataUpdateCoordinator[ZoneData]):
             solar=state.get("solar"),
             outdoor=state.get("outdoor"),
             fire=state.get("fire"),
+            away=state.get("away", False),
+            recovery_s=state.get("recovery_s"),
         )
         self.log = DailyLog(**stored.get("log", {}))
 
@@ -278,6 +280,7 @@ class ZoneCoordinator(DataUpdateCoordinator[ZoneData]):
         temperatures = [read_number(self.hass, entity) for entity in self._preset_entities.values()] or [None, None]
         reading = read_thermostat(self.hass.states.get(self._thermostat), *temperatures)
         self.runner.set_suspended(not self._global.enabled)
+        self.runner.set_away(self._global.away)
         # A room on a circuit gets the circuit's water, the others the shared setting.
         water = self._global.water_temperature
         circuit = circuit_of_room(self.hass, self.config_entry.entry_id)
@@ -338,7 +341,7 @@ class ZoneCoordinator(DataUpdateCoordinator[ZoneData]):
         self.log.add(
             dt_util.now().date().isoformat(),
             dt_s,
-            target=self.runner.target,
+            target=self.runner.effective_target,
             temperature=reading.temperature,
             is_heating=reading.is_heating,
             is_active=step.mode is Mode.ACTIVE,

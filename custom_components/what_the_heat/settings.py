@@ -80,6 +80,8 @@ class GlobalSettings:
         self.fire = FireDetector()
         # The control switch. Off, nothing is written or watched.
         self.enabled = True
+        # The away switch. On, every room is kept at the away target and learns nothing.
+        self.away = False
         # Updated every minute by the heat source: the heat pump is away heating hot water or
         # defrosting, or the buffer recovers from it, so the circuits hold their timers.
         self.heat_source_disturbed = False
@@ -95,6 +97,7 @@ class GlobalSettings:
         stored = await self._store.async_load() or {}
         self.water_temperature = stored.get(CONF_WATER_TEMPERATURE, DEFAULT_WATER_TEMPERATURE)
         self.enabled = stored.get("enabled", True)
+        self.away = stored.get("away", False)
         self._sun = SunSignal(**stored.get("sun", {}))
         self._sun_entity = stored.get(CONF_PV_ENTITY)
         self.fire = FireDetector(**stored.get("fire", {}))
@@ -138,6 +141,11 @@ class GlobalSettings:
         self.enabled = value
         await self._store.async_save(self._stored())
 
+    async def async_set_away(self, value: bool) -> None:
+        """Start or end being away, and save it."""
+        self.away = value
+        await self._store.async_save(self._stored())
+
     async def async_set_water_temperature(self, value: float) -> None:
         """Change and save the water temperature."""
         self.water_temperature = value
@@ -168,6 +176,7 @@ class GlobalSettings:
         return {
             CONF_WATER_TEMPERATURE: self.water_temperature,
             "enabled": self.enabled,
+            "away": self.away,
             CONF_OUTDOOR_ENTITY: self.outdoor_entity,
             CONF_PV_ENTITY: self.pv_entity,
             CONF_REPORT_ENTITIES: self.report_entities,
@@ -197,6 +206,7 @@ class GlobalSettings:
         return {
             CONF_WATER_TEMPERATURE: self.water_temperature,
             "enabled": self.enabled,
+            "away": self.away,
             CONF_PV_ENTITY: self._sun_entity,
             "sun": self._sun.snapshot(),
             "fire": self.fire.snapshot(),
@@ -250,6 +260,16 @@ async def async_set_control(hass: HomeAssistant, enabled: bool) -> None:
             await coordinator.async_release()
         coordinator.runner.set_suspended(not enabled)
         await coordinator.async_refresh()
+
+
+async def async_set_away(hass: HomeAssistant, away: bool) -> None:
+    """Start or end being away, and let the running rooms act on it right away."""
+    settings = await async_get_settings(hass)
+    if settings.away == away:
+        return
+    _LOGGER.info("Away switched %s", "on" if away else "off")
+    await settings.async_set_away(away)
+    await _async_refresh_rooms(hass)
 
 
 async def async_apply_settings(hass: HomeAssistant, options: Mapping[str, Any]) -> None:

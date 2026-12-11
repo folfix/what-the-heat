@@ -161,7 +161,7 @@ class CircuitCoordinator(DataUpdateCoordinator[CircuitData]):
             if decision.status is not ZoneStatus.NORMAL or decision.temperature is None:
                 continue
             raises_water = bool(merged_config(entry).get(CONF_RAISES_WATER, DEFAULT_RAISES_WATER))
-            target = entry.runtime_data.runner.target
+            target = entry.runtime_data.runner.effective_target
             demands.append(RoomDemand(entry.title, decision.duty, target - decision.temperature, raises_water))
         return demands
 

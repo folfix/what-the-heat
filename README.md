@@ -34,6 +34,8 @@ A setpoint set on the thermostat itself, on the wall or in its own app, becomes 
 
 The **Control** switch, also on the **What the Heat** page, switches the whole integration off for when anything goes wrong. Off, it hands everything back once: the thermostats get their targets in custom mode, the circuits are switched on and the heat pump goes back to auto. After that nothing is written or watched, so you may change anything by hand. Switched on again, everything takes over where it was, with its own mode and what it learned.
 
+The **Away** switch is for trips. While it is on, every room is kept at 17 °C, or at its own target if that is lower, and nothing is learned. Each room keeps its own target and goes back to it when the switch goes off, so allow a day or so for the floors to warm the house up again. A Home Assistant automation can switch it on a date.
+
 ### Modes
 
 A circuit and the heat source have the same three modes, for the mixing valve and the heat pump.

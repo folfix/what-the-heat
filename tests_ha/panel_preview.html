@@ -39,13 +39,13 @@
   };
   const SOURCE_KEYS = {
     heat_source_mode: "select", heat_pump_target: "sensor", heat_source_status: "sensor", heat_source_writes: "sensor",
-    heat_source_problem: "binary_sensor", fire: "binary_sensor", control: "switch",
+    heat_source_problem: "binary_sensor", fire: "binary_sensor", control: "switch", away: "switch",
   };
   const CIRCUITS = [
     { id: "basement", name: "Lower floor", mode: "active", setpoint: 29, valve: 29, water: 33.9, correction: 5, status: "normal", rooms: ["kitchen", "office"], neediest: "Old Kitchen", highest: 100, writes: 4, problem: false },
     { id: "ground", name: "Ground floor", mode: "observe", setpoint: 31, valve: 32, water: 31.9, status: "below_setpoint", rooms: ["bedroom"], neediest: "A bedroom with a really quite long name that has to wrap", highest: 64, writes: 0, problem: false },
   ];
-  const SOURCE = { control: "on", mode: "active", target: 25, status: "fire", need: 33, margin: 2.5, buffer: 35.2, water: 34.6, hotWater: false, defrost: false, disturbed: true, fire: "on", jacket: 52, writes: 7, problem: false };
+  const SOURCE = { control: "on", away: "on", mode: "active", target: 25, status: "fire", need: 33, margin: 2.5, buffer: 35.2, water: 34.6, hotWater: false, defrost: false, disturbed: true, fire: "on", jacket: 52, writes: 7, problem: false };
   const ROOMS = [
     { id: "kitchen", name: "Old Kitchen", area: "Basement", mode: "observe", fire: 0, fireWeight: 0, temp: 18.9, target: 21, action: "idle", duty: 100, band: 0, rms: 2.1, heating: 0, off: 0.02, writes: 0, resends: 0, valve: "on", reasons: [], learned: null, source: "thermostat", hours: 3, sun: 0, sunnyDays: 0, sunActive: false },
     { id: "office", name: "Office", area: "Basement", mode: "active", fire: -18, fireWeight: 24, temp: 21.1, target: 21, action: "heating", duty: 37, band: 98.4, rms: 0.08, heating: 36.5, off: 1.1, writes: 31, resends: 0, valve: "on", reasons: [], learned: 36, source: "controller", hours: 194, sun: 0, sunnyDays: 1, sunActive: false, colder: -1.3, outdoorCorrection: -2 },
@@ -84,7 +84,7 @@
     const base = { last_updated: String(Date.now()), attributes: {} };
     if (key === "heat_pump_target") return { ...base, state: String(SOURCE.target), attributes: { need: SOURCE.need, margin: SOURCE.margin, buffer_top: SOURCE.buffer, hot_water: SOURCE.hotWater, defrost: SOURCE.defrost, disturbed: SOURCE.disturbed, heat_pump_water: SOURCE.water } };
     if (key === "fire") return { ...base, state: SOURCE.fire, attributes: { jacket_temperature: SOURCE.jacket, pump: true } };
-    if (key === "control") return { ...base, state: SOURCE.control };
+    if (key === "control" || key === "away") return { ...base, state: SOURCE[key] };
     if (key === "heat_source_problem") return { ...base, state: SOURCE.problem ? "on" : "off", attributes: { reasons: [] } };
     const value = { heat_source_mode: SOURCE.mode, heat_source_status: SOURCE.status, heat_source_writes: SOURCE.writes }[key];
     return { ...base, state: String(value) };
@@ -143,7 +143,7 @@
     }
     hass.callService = (domain, service, data) => {
       if (domain === "switch") {
-        SOURCE.control = service === "turn_on" ? "on" : "off";
+        SOURCE[data.entity_id.endsWith("away") ? "away" : "control"] = service === "turn_on" ? "on" : "off";
         panel.hass = build();
         return;
       }

@@ -635,6 +635,47 @@ async def test_the_control_switch_hands_everything_back_once_and_then_leaves_it_
     assert switch_calls["on"][-1].data == {"entity_id": circuit_switch}
 
 
+AWAY = "switch.what_the_heat_away"
+ROOM_TARGET = "number.pilot_target"
+
+
+async def test_the_away_switch_keeps_the_rooms_at_17_and_their_own_targets(hass: HomeAssistant, climate_calls) -> None:
+    set_thermostat(hass, temperature=19.0, setpoint=24.0, action="heating")
+    set_valve(hass)
+    await add_settings(hass)
+    room = await add_room(hass)
+    circuit = await add_circuit(hass, [room.entry_id])
+    assert hass.states.get(AWAY).state == "off"
+    assert [round(demand.error, 1) for demand in circuit.runtime_data._demands()] == [2.0]
+    await hass.services.async_call("switch", "turn_on", {"entity_id": AWAY}, blocking=True)
+    await hass.async_block_till_done()
+    assert hass.states.get(AWAY).state == "on"
+    # An open valve may finish its minutes first, at 17 + 3.
+    assert climate_calls["temperature"][-1].data["temperature"] in (14.0, 20.0)
+    assert float(hass.states.get(ROOM_TARGET).state) == 21.0
+    # The circuit must not warm its water up for a target that does not apply.
+    assert [round(demand.error, 1) for demand in circuit.runtime_data._demands()] == [-2.0]
+    set_thermostat(hass, temperature=19.0, setpoint=20.0, action="heating")
+    await hass.services.async_call("switch", "turn_off", {"entity_id": AWAY}, blocking=True)
+    await hass.async_block_till_done()
+    assert hass.states.get(AWAY).state == "off"
+    assert climate_calls["temperature"][-1].data["temperature"] in (18.0, 24.0)
+    assert room.runtime_data.runner.learning_paused
+
+
+async def test_being_away_survives_a_restart(hass: HomeAssistant, hass_storage, climate_calls) -> None:
+    key = f"{DOMAIN}.settings"
+    hass_storage[key] = {"version": 1, "minor_version": 1, "key": key, "data": {"away": True}}
+    set_thermostat(hass, temperature=19.0, setpoint=24.0, action="idle")
+    await add_settings(hass)
+    room = await add_room(hass)
+    assert hass.states.get(AWAY).state == "on"
+    assert room.runtime_data.runner.effective_target == 17.0
+    assert room.runtime_data.runner.target == 21.0
+    await hass.services.async_call("switch", "turn_off", {"entity_id": AWAY}, blocking=True)
+    assert hass_storage[key]["data"]["away"] is False
+
+
 async def test_the_water_temperature_follows_the_mode_switch_within_seconds(hass: HomeAssistant, climate_calls, freezer) -> None:
     from datetime import timedelta  # noqa: PLC0415
 

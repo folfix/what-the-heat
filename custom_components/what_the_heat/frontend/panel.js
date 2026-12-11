@@ -119,6 +119,8 @@
     .control button { min-height: 40px; padding: 4px 16px; font-size: 14px; }
     .off-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 12px 16px; margin-bottom: 16px; border-color: var(--error-color, #db4437); }
     .off-banner b { color: var(--error-color, #db4437); }
+    .away-banner { border-color: var(--primary-color, #03a9f4); }
+    .away-banner b { color: var(--primary-color, #03a9f4); }
     .off-banner button { min-height: 40px; padding: 4px 16px; font-size: 14px; }
     .group-title { margin: 0 0 12px; font-size: 14px; font-weight: 500; color: var(--secondary-text-color, #666); }
     .temps { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
@@ -306,8 +308,8 @@
       const tab = this._currentTab();
       let body;
       if (!rooms.length && !circuits.length) body = this._empty();
-      else if (tab === "rooms" && rooms.length) body = this._offBanner(shared) + this._roomsView(rooms);
-      else body = this._offBanner(shared) + this._summary(rooms, circuits, shared) + (source ? this._source(source) : "") + this._groups(rooms, circuits) + this._report();
+      else if (tab === "rooms" && rooms.length) body = this._banner(shared) + this._roomsView(rooms);
+      else body = this._banner(shared) + this._summary(rooms, circuits, shared) + (source ? this._source(source) : "") + this._groups(rooms, circuits) + this._report();
       this.shadowRoot.innerHTML = `
         <style>${STYLE}</style>
         <header>${menu}<h1>What the Heat</h1>${VERSION ? `<span class="version">${escapeHtml(VERSION)}</span>` : ""}</header>
@@ -481,13 +483,24 @@
       return !state || state.state !== "off";
     }
 
-    // While control is off, nothing is written or watched, and the page says so first.
-    _offBanner(shared) {
-      if (this._controlOn(shared)) return "";
+    // While control is off, nothing is written or watched, and the page says so first. Being
+    // away comes second, since the targets below do not apply then.
+    _banner(shared) {
+      if (this._controlOn(shared)) return this._awayBanner(shared);
       return `
         <div class="card off-banner" role="alert">
           <div><b>What the Heat is switched off.</b><br><span class="note">Nothing is controlled or watched: the thermostats, the circuits and the heat pump are yours to change.</span></div>
           <button data-action="control" data-on="1">Switch on</button>
+        </div>`;
+    }
+
+    _awayBanner(shared) {
+      const away = shared && shared.entities.away ? this._state(shared, "away") : undefined;
+      if (!away || away.state !== "on") return "";
+      return `
+        <div class="card off-banner away-banner" role="status">
+          <div><b>Away.</b><br><span class="note">No room is kept warmer than 17 °C, and nothing is learned. The targets here apply again once you end it.</span></div>
+          <button data-action="away-off">End away</button>
         </div>`;
     }
 
@@ -859,6 +872,11 @@
       }
       if (button.dataset.action === "control") {
         this._switchControl(button.dataset.on === "1");
+        return;
+      }
+      if (button.dataset.action === "away-off") {
+        const shared = this._devices().find((device) => device.entities.away);
+        if (shared) this._hass.callService("switch", "turn_off", { entity_id: shared.entities.away });
         return;
       }
       if (button.dataset.action === "water") {
