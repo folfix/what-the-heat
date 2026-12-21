@@ -23,10 +23,14 @@ from homeassistant.helpers.storage import Store
 from .const import (
     CONF_BUFFER_ENTITY,
     CONF_BUFFER_OFFSET,
+    CONF_COMPRESSOR_ENTITY,
+    CONF_CYCLE_BAND,
     CONF_DEFROST_ENTITY,
+    CONF_ELECTRICITY_ENTITY,
     CONF_FIREPLACE_ENTITY,
     CONF_FIREPLACE_OFFSET,
     CONF_FIREPLACE_PUMP_ENTITY,
+    CONF_HEAT_ENTITY,
     CONF_HEAT_PUMP_ENTITY,
     CONF_HOT_WATER_ENTITY,
     CONF_MAX_WATER,
@@ -34,10 +38,13 @@ from .const import (
     CONF_PV_ENTITY,
     CONF_REPORT_ENTITIES,
     CONF_WATER_TEMPERATURE,
+    DEFAULT_CYCLE_BAND,
     DEFAULT_WATER_TEMPERATURE,
     DOMAIN,
     DEFAULT_MAX_WATER_TEMPERATURE,
+    MAX_CYCLE_BAND,
     MAX_WATER_TEMPERATURE,
+    MIN_CYCLE_BAND,
     MIN_WATER_TEMPERATURE,
     SAVE_INTERVAL_S,
     SERVICE_SET_WATER_TEMPERATURE,
@@ -70,6 +77,10 @@ class GlobalSettings:
         self.heat_pump_entity: str | None = None
         self.hot_water_entity: str | None = None
         self.defrost_entity: str | None = None
+        self.compressor_entity: str | None = None
+        self.electricity_entity: str | None = None
+        self.heat_entity: str | None = None
+        self.cycle_band = DEFAULT_CYCLE_BAND
         self.fireplace_entity: str | None = None
         self.fireplace_pump_entity: str | None = None
         # Corrections added to the buffer top and fireplace sensors, in kelvin.
@@ -82,6 +93,8 @@ class GlobalSettings:
         self.enabled = True
         # The away switch. On, every room is kept at the away target and learns nothing.
         self.away = False
+        # The longer cycles switch. On, the heat pump rests after each run.
+        self.longer_cycles = False
         # Updated every minute by the heat source: the heat pump is away heating hot water or
         # defrosting, or the buffer recovers from it, so the circuits hold their timers.
         self.heat_source_disturbed = False
@@ -98,6 +111,7 @@ class GlobalSettings:
         self.water_temperature = stored.get(CONF_WATER_TEMPERATURE, DEFAULT_WATER_TEMPERATURE)
         self.enabled = stored.get("enabled", True)
         self.away = stored.get("away", False)
+        self.longer_cycles = stored.get("longer_cycles", False)
         self._sun = SunSignal(**stored.get("sun", {}))
         self._sun_entity = stored.get(CONF_PV_ENTITY)
         self.fire = FireDetector(**stored.get("fire", {}))
@@ -111,6 +125,10 @@ class GlobalSettings:
         self.heat_pump_entity = options.get(CONF_HEAT_PUMP_ENTITY) or None
         self.hot_water_entity = options.get(CONF_HOT_WATER_ENTITY) or None
         self.defrost_entity = options.get(CONF_DEFROST_ENTITY) or None
+        self.compressor_entity = options.get(CONF_COMPRESSOR_ENTITY) or None
+        self.electricity_entity = options.get(CONF_ELECTRICITY_ENTITY) or None
+        self.heat_entity = options.get(CONF_HEAT_ENTITY) or None
+        self.cycle_band = max(MIN_CYCLE_BAND, min(MAX_CYCLE_BAND, float(options.get(CONF_CYCLE_BAND) or DEFAULT_CYCLE_BAND)))
         self.fireplace_entity = options.get(CONF_FIREPLACE_ENTITY) or None
         self.fireplace_pump_entity = options.get(CONF_FIREPLACE_PUMP_ENTITY) or None
         self.buffer_offset = float(options.get(CONF_BUFFER_OFFSET) or 0.0)
@@ -146,6 +164,11 @@ class GlobalSettings:
         self.away = value
         await self._store.async_save(self._stored())
 
+    async def async_set_longer_cycles(self, value: bool) -> None:
+        """Switch longer heat pump cycles on or off, and save it."""
+        self.longer_cycles = value
+        await self._store.async_save(self._stored())
+
     async def async_set_water_temperature(self, value: float) -> None:
         """Change and save the water temperature."""
         self.water_temperature = value
@@ -177,6 +200,7 @@ class GlobalSettings:
             CONF_WATER_TEMPERATURE: self.water_temperature,
             "enabled": self.enabled,
             "away": self.away,
+            "longer_cycles": self.longer_cycles,
             CONF_OUTDOOR_ENTITY: self.outdoor_entity,
             CONF_PV_ENTITY: self.pv_entity,
             CONF_REPORT_ENTITIES: self.report_entities,
@@ -184,6 +208,10 @@ class GlobalSettings:
             CONF_HEAT_PUMP_ENTITY: self.heat_pump_entity,
             CONF_HOT_WATER_ENTITY: self.hot_water_entity,
             CONF_DEFROST_ENTITY: self.defrost_entity,
+            CONF_COMPRESSOR_ENTITY: self.compressor_entity,
+            CONF_ELECTRICITY_ENTITY: self.electricity_entity,
+            CONF_HEAT_ENTITY: self.heat_entity,
+            CONF_CYCLE_BAND: self.cycle_band,
             CONF_FIREPLACE_ENTITY: self.fireplace_entity,
             CONF_FIREPLACE_PUMP_ENTITY: self.fireplace_pump_entity,
             CONF_BUFFER_OFFSET: self.buffer_offset,
@@ -207,6 +235,7 @@ class GlobalSettings:
             CONF_WATER_TEMPERATURE: self.water_temperature,
             "enabled": self.enabled,
             "away": self.away,
+            "longer_cycles": self.longer_cycles,
             CONF_PV_ENTITY: self._sun_entity,
             "sun": self._sun.snapshot(),
             "fire": self.fire.snapshot(),

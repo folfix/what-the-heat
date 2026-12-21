@@ -18,7 +18,10 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
     shared = (await async_get_settings(hass)).snapshot()
     if is_settings_entry(entry):
         house = getattr(entry, "runtime_data", None)
-        return {"shared": shared, "heat_source": None if house is None else house.snapshot()}
+        if house is None:
+            return {"shared": shared, "heat_source": None}
+        cycles = house.details() if house.has_compressor else None
+        return {"shared": shared, "heat_source": {**house.snapshot(), "cycles": cycles}}
     coordinator = entry.runtime_data
     if is_circuit_entry(entry):
         return {"config": merged_config(entry), "shared": shared, **coordinator.snapshot()}

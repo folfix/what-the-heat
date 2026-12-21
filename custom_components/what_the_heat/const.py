@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 DOMAIN = "what_the_heat"
-VERSION = "0.23.0"
+VERSION = "0.24.0"
 PLATFORMS = ["binary_sensor", "button", "climate", "number", "select", "sensor", "switch"]
 # A circuit has fewer entities than a room, and the shared settings add the control switch.
 CIRCUIT_PLATFORMS = ["binary_sensor", "select", "sensor"]
@@ -41,6 +41,15 @@ CONF_DEFROST_ENTITY = "defrost_entity"
 CONF_FIREPLACE_ENTITY = "fireplace_entity"
 CONF_FIREPLACE_PUMP_ENTITY = "fireplace_pump_entity"
 CONF_MAX_WATER = "max_water_temperature"
+# Longer cycles and their measurements: whether the compressor runs, the heat pump's own
+# counters of electricity and heat, and how far its water may cool during a rest.
+CONF_COMPRESSOR_ENTITY = "compressor_entity"
+CONF_ELECTRICITY_ENTITY = "electricity_entity"
+CONF_HEAT_ENTITY = "heat_entity"
+CONF_CYCLE_BAND = "cycle_band"
+DEFAULT_CYCLE_BAND = 5.0
+MIN_CYCLE_BAND = 2.0
+MAX_CYCLE_BAND = 8.0
 # A circuit: a mixing valve with the rooms on it.
 CONF_KIND = "kind"
 KIND_CIRCUIT = "circuit"
@@ -70,6 +79,9 @@ SHARED_ENTITY_KEYS = (
     CONF_HEAT_PUMP_ENTITY,
     CONF_HOT_WATER_ENTITY,
     CONF_DEFROST_ENTITY,
+    CONF_COMPRESSOR_ENTITY,
+    CONF_ELECTRICITY_ENTITY,
+    CONF_HEAT_ENTITY,
     CONF_FIREPLACE_ENTITY,
     CONF_FIREPLACE_PUMP_ENTITY,
 )
@@ -104,6 +116,8 @@ UPDATE_INTERVAL_S = 60
 MAX_LOG_STEP_S = 300.0
 STORAGE_VERSION = 1
 SAVE_INTERVAL_S = 300
+# The heat pump's measurements hold a day of samples, so they are saved less often.
+LOG_SAVE_INTERVAL_S = 900
 
 
 def is_settings_entry(entry: Any) -> bool:

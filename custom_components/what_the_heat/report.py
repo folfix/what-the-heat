@@ -37,6 +37,7 @@ from .coordinator import is_climate, merged_config
 from .settings import async_get_settings
 
 REPORT_URL = f"/api/{DOMAIN}/report"
+HEAT_PUMP_URL = f"/api/{DOMAIN}/heat_pump"
 DEFAULT_DAYS = 7
 MAX_DAYS = 30
 # The rooms' own entities worth having over time. The others follow from these.
@@ -55,7 +56,15 @@ ROOM_KEYS = (
     "water_temperature",
 )
 CIRCUIT_KEYS = ("circuit_mode", "circuit_setpoint", "circuit_water", "circuit_status", "circuit_problem")
-HOUSE_KEYS = ("control", "heat_source_mode", "heat_pump_target", "heat_source_status", "heat_source_problem", "fire")
+HOUSE_KEYS = (
+    "control",
+    "longer_cycles",
+    "heat_source_mode",
+    "heat_pump_target",
+    "heat_source_status",
+    "heat_source_problem",
+    "fire",
+)
 # What the controller reads from a thermostat, besides its state. The preset shows whether
 # the valve was driven by presets and when someone set the thermostat by hand.
 THERMOSTAT_ATTRIBUTES = ("current_temperature", "temperature", "hvac_action", "preset_mode")
@@ -83,6 +92,7 @@ OWN_ATTRIBUTES = {
     "circuit_status": ("wants_on",),
     "heat_pump_target": (
         "need",
+        "full_target",
         "margin",
         "buffer_top",
         "hot_water",
@@ -148,6 +158,8 @@ async def async_build_report(hass: HomeAssistant, days: int = DEFAULT_DAYS) -> d
         settings.buffer_entity,
         settings.hot_water_entity,
         settings.defrost_entity,
+        settings.electricity_entity,
+        settings.heat_entity,
         settings.fireplace_entity,
         settings.fireplace_pump_entity,
         *settings.report_entities,
@@ -170,7 +182,12 @@ async def async_build_report(hass: HomeAssistant, days: int = DEFAULT_DAYS) -> d
         if entry.state is not ConfigEntryState.LOADED:
             continue
         if is_settings_entry(entry):
-            heat_source = {"entities": own_entities(entry.entry_id, HOUSE_KEYS), **entry.runtime_data.snapshot()}
+            house = entry.runtime_data
+            heat_source = {
+                "entities": own_entities(entry.entry_id, HOUSE_KEYS),
+                **house.snapshot(),
+                "cycles": house.details() if house.has_compressor else None,
+            }
             continue
         if is_circuit_entry(entry):
             config = merged_config(entry)
@@ -259,9 +276,25 @@ class ReportView(HomeAssistantView):
         )
 
 
+class HeatPumpView(HomeAssistantView):
+    """Hands out the heat pump's cycles and what they cost, to the page's Heat pump tab."""
+
+    url = HEAT_PUMP_URL
+    name = f"api:{DOMAIN}:heat_pump"
+    requires_auth = True
+
+    async def get(self, request: web.Request) -> web.Response:
+        """Return the measurements, or that there are none without a compressor entity."""
+        for entry in request.app[KEY_HASS].config_entries.async_entries(DOMAIN):
+            if is_settings_entry(entry) and entry.state is ConfigEntryState.LOADED:
+                return web.Response(body=json_bytes(entry.runtime_data.details()), content_type="application/json")
+        return self.json({"available": False})
+
+
 def register_report(hass: HomeAssistant) -> None:
-    """Make the report available, once. A route cannot be removed, so it stays across reloads."""
+    """Make the report and the heat pump's measurements available, once. A route cannot be removed, so it stays across reloads."""
     if hass.http is None or hass.data.get(_REGISTERED):
         return
     hass.http.register_view(ReportView())
+    hass.http.register_view(HeatPumpView())
     hass.data[_REGISTERED] = True

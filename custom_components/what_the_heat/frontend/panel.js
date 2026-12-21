@@ -36,12 +36,22 @@
     at_limit: ["warn", "At the highest water temperature"],
     idle: ["", "All circuits off, waiting at its lowest"],
     handed_back: ["", "On its own curve"],
+    resting: ["", "Resting between runs"],
   };
+  // What the compressor was doing, on the Heat pump tab. Longer cycles and their rests share a colour.
+  const PUMP_STATES = {
+    run: ["Heating the house", "var(--c-run)"],
+    rest: ["Resting, held by longer cycles", "var(--c-longer)"],
+    off: ["Its own pause", "var(--c-own)"],
+    hot_water: ["Hot water", "var(--c-water-heating)"],
+    defrost: ["Defrost", "var(--c-defrost)"],
+  };
+  const PUMP_REFRESH = 55000;
   const WATER_MIN = 20;
   const WATER_MAX = 40;
   const UNUSABLE = new Set(["unavailable", "unknown", undefined]);
-  // The rooms, and the boiler room view with everything technical.
-  const TABS = [["rooms", "Rooms"], ["tech", "Boiler room"]];
+  // The rooms, the boiler room view with everything technical, and the heat pump's cycles.
+  const TABS = [["rooms", "Rooms"], ["tech", "Boiler room"], ["pump", "Heat pump"]];
   const TAB_KEY = "what-the-heat-tab";
   // One colour per room, far enough apart for a house of rooms on one chart.
   const PALETTE = [
@@ -197,6 +207,28 @@
     .ticon { flex: none; --mdc-icon-size: 16px; margin-right: 6px; vertical-align: -3px; }
     .licon { flex: none; --mdc-icon-size: 16px; margin-right: 4px; }
     .hicon { --mdc-icon-size: 20px; margin-right: 6px; vertical-align: -3px; color: var(--secondary-text-color, #666); }
+    .pump { --c-line: #257de0; --c-run: #f47230; --c-longer: #00b894; --c-water-heating: #f2a600; --c-defrost: #6a4ce2; --c-own: #a3a3a3; }
+    .pump.dark { --c-line: #338ced; --c-run: #e76624; --c-longer: #00a888; --c-water-heating: #d28e05; --c-defrost: #9887ef; --c-own: #7d7d7d; }
+    .strip { display: block; width: 100%; height: 14px; }
+    .hover { position: relative; min-width: 0; touch-action: pan-y; }
+    .hover .cursor { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--secondary-text-color, #666); pointer-events: none; }
+    .hover .tip { position: absolute; top: 4px; padding: 6px 8px; font-size: 12px; line-height: 1.4; white-space: nowrap; pointer-events: none; background: var(--card-background-color, #fff); border: 1px solid var(--divider-color, #e0e0e0); border-radius: 6px; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2); }
+    .hover [hidden] { display: none; }
+    .data { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+    .data th { font-weight: 400; font-size: 12px; color: var(--secondary-text-color, #666); text-align: right; vertical-align: bottom; padding: 6px 8px; }
+    .data td { text-align: right; padding: 6px 8px; border-top: 1px solid var(--divider-color, #e0e0e0); white-space: nowrap; }
+    .data th:first-child, .data td:first-child { text-align: left; }
+    .cmp { padding: 4px 16px 12px; }
+    .cmp-row { display: grid; grid-template-columns: 96px minmax(0, 1fr) 96px; gap: 4px 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--divider-color, #e0e0e0); font-size: 13px; }
+    .cmp-row:first-child { border-top: none; }
+    .cmp-bars { display: grid; gap: 2px; }
+    .cmp-bar { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 270px); gap: 8px; align-items: center; }
+    .cmp-bar div { height: 14px; border-radius: 0 4px 4px 0; min-width: 2px; }
+    .cmp-bar b { font-weight: 500; font-variant-numeric: tabular-nums; }
+    .cmp-saved { text-align: right; font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; }
+    .cmp-saved span { display: block; font-size: 11px; font-weight: 400; color: var(--secondary-text-color, #666); }
+    .verdict { padding: 16px; margin-bottom: 8px; }
+    .verdict b { font-size: 28px; font-weight: 500; }
     .nname { display: flex; align-items: center; min-width: 0; }
     .heat td.hname .swatch { vertical-align: 0; }
     @media (max-width: 520px) {
@@ -211,6 +243,11 @@
       .heat td { height: 18px; }
       .heat td.hname { white-space: normal; max-width: 110px; padding-right: 4px; }
       .legend { margin-left: 0; }
+      .cmp-row { grid-template-columns: 1fr auto; }
+      .cmp-bars { grid-column: 1 / -1; grid-row: 2; }
+      .cmp-bar { grid-template-columns: minmax(0, 1fr) minmax(0, 62%); }
+      .cmp-bar span { white-space: normal; }
+      .data th, .data td { padding: 6px 5px; }
     }
   `;
 
@@ -223,6 +260,8 @@
       this.attachShadow({ mode: "open" });
       this._signature = null;
       this.shadowRoot.addEventListener("click", (event) => this._onClick(event));
+      this.shadowRoot.addEventListener("pointermove", (event) => this._onHover(event));
+      this.shadowRoot.addEventListener("pointerdown", (event) => this._onHover(event));
     }
 
     set hass(hass) {
@@ -305,10 +344,12 @@
       const circuits = devices.filter((device) => device.entities.circuit_mode);
       const shared = devices.find((device) => device.entities.control);
       const source = devices.find((device) => device.entities.heat_source_mode || device.entities.fire);
+      this._hasPump = Boolean(source && source.entities.heat_pump_target);
       const tab = this._currentTab();
       let body;
       if (!rooms.length && !circuits.length) body = this._empty();
       else if (tab === "rooms" && rooms.length) body = this._banner(shared) + this._roomsView(rooms);
+      else if (tab === "pump") body = this._banner(shared) + this._pumpView(source);
       else body = this._banner(shared) + this._summary(rooms, circuits, shared) + (source ? this._source(source) : "") + this._groups(rooms, circuits) + this._report();
       this.shadowRoot.innerHTML = `
         <style>${STYLE}</style>
@@ -641,7 +682,7 @@
 
     _tabs() {
       const current = this._currentTab();
-      const buttons = TABS.map(([id, label]) => `<button role="tab" data-action="tab" data-tab="${id}" aria-selected="${id === current}">${label}</button>`);
+      const buttons = TABS.filter(([id]) => id !== "pump" || this._hasPump).map(([id, label]) => `<button role="tab" data-action="tab" data-tab="${id}" aria-selected="${id === current}">${label}</button>`);
       return `<nav class="tabs" role="tablist" aria-label="Views">${buttons.join("")}</nav>`;
     }
 
@@ -655,7 +696,7 @@
         }
         this._tab = TABS.some(([id]) => id === saved) ? saved : "rooms";
       }
-      return this._tab;
+      return this._tab === "pump" && !this._hasPump ? "rooms" : this._tab;
     }
 
     _setTab(tab) {
@@ -859,6 +900,214 @@
         <div class="card house"><div class="chart"><div class="yl"><span>+${this._degrees(span)}</span><span>target</span><span>−${this._degrees(span)}</span></div><svg viewBox="0 0 600 200" preserveAspectRatio="none" role="img" aria-label="Last 24 hours of every room against its own target"><rect x="0" y="${(100 - band).toFixed(1)}" width="600" height="${(2 * band).toFixed(1)}" style="fill:var(--primary-color, #03a9f4);opacity:0.1"/><line x1="0" x2="600" y1="100" y2="100" style="stroke:var(--divider-color, #e0e0e0)" vector-effect="non-scaling-stroke"/>${lines}</svg></div><div class="xl"><span>24 h ago</span><span>12 h ago</span><span>now</span></div><div class="legend">${legend}</div></div>`;
     }
 
+    // The heat pump's cycles, asked from the integration at most once a minute while the tab is open.
+    _wantPump() {
+      const pump = this._pump || (this._pump = { at: 0, data: null, pending: false, error: null });
+      if (pump.pending || Date.now() - pump.at < PUMP_REFRESH || !this._hass.fetchWithAuth) return pump;
+      pump.pending = true;
+      this._hass
+        .fetchWithAuth(`/api/${PLATFORM}/heat_pump`)
+        .then((response) => {
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          return response.json();
+        })
+        .then((data) => Object.assign(pump, { data, error: null }))
+        .catch((error) => Object.assign(pump, { error: error.message }))
+        .finally(() => {
+          Object.assign(pump, { pending: false, at: Date.now() });
+          if (this._currentTab() === "pump") this._refresh();
+        });
+      return pump;
+    }
+
+    _pumpView(source) {
+      const { data, error } = this._wantPump();
+      if (!data) return `<div class="card empty">${error ? `The heat pump's cycles could not be read: ${escapeHtml(error)}.` : "Reading the heat pump's cycles…"}</div>`;
+      if (!data.available) {
+        return `<div class="card empty">To see how the heat pump cycles and what it costs, choose its compressor and its two energy counters under Settings → Devices &amp; services → What the Heat → Shared settings → Configure.</div>`;
+      }
+      const dark = this._hass.themes && this._hass.themes.darkMode ? " dark" : "";
+      const reading = data.reading_history ? `<p class="small">Measuring the past days from the recorder. The figures below follow in a minute.</p>` : "";
+      return `<div class="pump${dark}">${this._pumpNow(source, data)}${reading}${this._pumpChart(data)}${this._pumpComparison(data)}${this._pumpDays(data)}${this._pumpCycles(data)}</div>`;
+    }
+
+    _pumpNow(source, data) {
+      const target = this._state(source, "heat_pump_target") || { attributes: {} };
+      const { full_target: full, resting, compressor, hot_water: hotWater, defrost, heat_pump_water: water } = target.attributes;
+      const asked = this._number(source, "heat_pump_target", 1);
+      const on = (this._state(source, "longer_cycles") || {}).state === "on";
+      const chip = hotWater ? ["fire", "Heating hot water"] : defrost ? ["warn", "Defrosting"] : compressor ? ["heating", "Running"] : resting ? ["", "Resting"] : ["", "Standing still"];
+      const today = data.today || {};
+      const minutes = (value) => (value == null ? "–" : `${this._format(value, value < 10 ? 1 : 0)} min`);
+      const current = data.current;
+      const items = [
+        this._figure(asked === null ? "–" : `${asked} °C`, resting ? "Asked during the rest: it starts below this" : "Asked of the heat pump"),
+        resting && full != null ? this._figure(`${this._format(full, 1)} °C`, "Asked again once it runs") : "",
+        water != null ? this._figure(`${this._format(water, 1)} °C`, "Its water now") : "",
+        current ? this._figure(minutes(current.run_min), compressor ? "This run so far" : "Last run") : "",
+        current && !compressor ? this._figure(minutes(current.pause_min), "Standing still since") : "",
+      ];
+      const day = [
+        this._figure(today.starts ?? "–", "Starts"),
+        this._figure(minutes(today.run_mean_min), "Average run"),
+        data.energy ? this._figure(today.cop == null ? "–" : this._format(today.cop, 2), "COP, heating") : "",
+        data.energy ? this._figure(today.electricity_kwh == null ? "–" : `${this._format(today.electricity_kwh, 1)} kWh`, "Electricity, heating") : "",
+        data.energy ? this._figure(today.hot_water_electricity_kwh == null ? "–" : `${this._format(today.hot_water_electricity_kwh, 1)} kWh`, "Electricity, hot water") : "",
+        on ? this._figure(today.rests ?? "–", "Rests") : "",
+        on ? this._figure(today.given_up ?? "–", "Rests given up for the rooms") : "",
+      ];
+      const note = on
+        ? `After each run the heat pump rests until its water is ${this._format(data.band, data.band % 1 ? 1 : 0)} K below what the circuits need. A rest is given up when a room or a circuit is short of heat.`
+        : "The heat pump starts again as soon as its water falls below the target, as it does on its own.";
+      return `
+        <section class="card source" aria-label="Longer cycles">
+          <div class="top"><h2>Longer cycles: ${on ? "on" : "off"}</h2><span class="chip ${chip[0]}">${chip[1]}</span></div>
+          <p class="note">${note}</p>
+          <div class="figures">${items.join("")}</div>
+          <div class="control"><button data-action="longer-cycles" data-on="${on ? 0 : 1}">${on ? "Switch longer cycles off" : "Switch longer cycles on"}</button></div>
+        </section>
+        <section class="card source" aria-label="Today"><div class="top"><h2>Today</h2></div><div class="figures">${day.join("")}</div></section>`;
+    }
+
+    // The heat pump's water against what it was asked for, with a strip of what the compressor did.
+    _pumpChart(data) {
+      const samples = data.samples || [];
+      if (samples.length < 5) return "";
+      const to = Date.now() / 1000;
+      const from = to - 86400;
+      const shown = samples.filter((row) => row[0] >= from);
+      const house = shown.filter((row) => row[3] !== "hot_water" && row[3] !== "defrost");
+      const askedValues = house.map((row) => row[1]).filter((value) => value != null);
+      const waterValues = house.map((row) => row[2]).filter((value) => value != null);
+      if (!askedValues.length) return "";
+      // Hot water is far hotter, so it runs off the top instead of flattening everything else.
+      const high = Math.ceil(Math.max(...askedValues) + 4);
+      const low = Math.floor(Math.min(...askedValues, ...waterValues) - 1);
+      const x = (time) => (((time - from) / 86400) * 600).toFixed(1);
+      const y = (value) => (200 - ((value - low) / (high - low)) * 200).toFixed(1);
+      const line = (index, step) => {
+        let path = "";
+        let previous = null;
+        for (const row of shown) {
+          if (row[index] == null || (previous && row[0] - previous[0] > 900)) previous = null;
+          if (row[index] == null) continue;
+          path += previous === null ? `M${x(row[0])},${y(row[index])}` : step ? `H${x(row[0])}V${y(row[index])}` : `L${x(row[0])},${y(row[index])}`;
+          previous = row;
+        }
+        return path;
+      };
+      const strip = [];
+      shown.forEach((row, index) => {
+        const until = index + 1 < shown.length ? Math.min(shown[index + 1][0], row[0] + 900) : Math.min(to, row[0] + 180);
+        const last = strip[strip.length - 1];
+        if (last && last.state === row[3] && row[0] - last.to < 1) last.to = until;
+        else if (row[3]) strip.push({ state: row[3], from: row[0], to: until });
+      });
+      const bars = strip
+        .map(({ state, from: start, to: end }) => `<rect x="${x(start)}" y="0" width="${Math.max(0.6, x(end) - x(start)).toFixed(1)}" height="14" fill="${(PUMP_STATES[state] || PUMP_STATES.off)[1]}"/>`)
+        .join("");
+      const seen = Object.entries(PUMP_STATES).filter(([state]) => strip.some((item) => item.state === state));
+      const legend =
+        `<span><svg width="18" height="8"><line x1="0" x2="18" y1="4" y2="4" stroke="var(--c-line)" stroke-width="2"/></svg>&nbsp;Its water</span>` +
+        `<span><svg width="18" height="8"><line x1="0" x2="18" y1="4" y2="4" stroke="var(--secondary-text-color, #666)" stroke-width="1.5" stroke-dasharray="6 4"/></svg>&nbsp;Asked of it</span>` +
+        seen.map(([, [label, color]]) => `<span><span class="swatch" style="background:${color}"></span>${label}</span>`).join("");
+      this._hoverRows = { rows: shown, from };
+      return `<h2 class="section">The last 24 hours</h2><p class="small">The water leaving the heat pump, and below it what the compressor did.</p>
+        <div class="card house"><div class="chart"><div class="yl"><span>${high} °C</span><span>${this._format((high + low) / 2, (high + low) % 2 ? 1 : 0)}</span><span>${low}</span></div>
+        <div class="hover"><svg viewBox="0 0 600 200" preserveAspectRatio="none" role="img" aria-label="The heat pump's water and its target over the last 24 hours"><line x1="0" x2="600" y1="100" y2="100" style="stroke:var(--divider-color, #e0e0e0)" vector-effect="non-scaling-stroke"/><path d="${line(1, true)}" fill="none" style="stroke:var(--secondary-text-color, #666)" stroke-width="1.5" stroke-dasharray="6 4" vector-effect="non-scaling-stroke"/><path d="${line(2, false)}" fill="none" stroke="var(--c-line)" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/></svg>
+        <svg class="strip" viewBox="0 0 600 14" preserveAspectRatio="none" style="height:14px;margin-top:4px" role="img" aria-label="What the compressor did">${bars}</svg><div class="cursor" hidden></div><div class="tip" hidden></div></div></div>
+        <div class="xl"><span>24 h ago</span><span>12 h ago</span><span>now</span></div><div class="legend">${legend}</div></div>`;
+    }
+
+    _onHover(event) {
+      const chart = event.target.closest && event.target.closest(".hover");
+      const root = this.shadowRoot;
+      if (!chart || !this._hoverRows) {
+        root.querySelectorAll(".hover .cursor, .hover .tip").forEach((element) => (element.hidden = true));
+        return;
+      }
+      const box = chart.getBoundingClientRect();
+      const share = Math.min(1, Math.max(0, (event.clientX - box.left) / box.width));
+      const { rows, from } = this._hoverRows;
+      const time = from + share * 86400;
+      const row = rows.reduce((best, item) => (Math.abs(item[0] - time) < Math.abs(best[0] - time) ? item : best), rows[0]);
+      if (!row) return;
+      const cursor = chart.querySelector(".cursor");
+      const tip = chart.querySelector(".tip");
+      const degrees = (value) => (value == null ? "–" : `${this._format(value, 1)} °C`);
+      const state = PUMP_STATES[row[3]];
+      tip.innerHTML = `<b>${this._clock(row[0])}</b><br>Its water ${degrees(row[2])}<br>Asked ${degrees(row[1])}${state ? `<br>${state[0]}` : ""}`;
+      cursor.hidden = tip.hidden = false;
+      const left = Math.min(1, Math.max(0, (row[0] - from) / 86400)) * box.width;
+      cursor.style.left = `${left}px`;
+      tip.style.left = left > box.width / 2 ? "auto" : `${left + 8}px`;
+      tip.style.right = left > box.width / 2 ? `${box.width - left + 8}px` : "auto";
+    }
+
+    _clock(seconds) {
+      const language = this._hass.locale ? this._hass.locale.language : undefined;
+      return new Date(seconds * 1000).toLocaleTimeString(language, { hour: "2-digit", minute: "2-digit" });
+    }
+
+    // The COP with longer cycles beside that of the heat pump's own control, at the same outdoor temperatures.
+    _pumpComparison(data) {
+      if (!data.energy) return "";
+      const { rows = [], saved_pct: saved, saved_kwh: kwh, hours, min_hours: least } = data.comparison || {};
+      const useful = rows.filter((row) => [row.own, row.longer].some((side) => side && side.cop != null && side.hours >= 1));
+      const title = `<h2 class="section">What longer cycles do to the COP</h2><p class="small">The COP depends mostly on the weather, so the two kinds of control are compared at the same outdoor temperatures, for heating only.</p>`;
+      if (!useful.length) return `${title}<div class="card verdict"><span class="small">Nothing measured yet.</span></div>`;
+      const more = saved != null && saved < 0;
+      const verdict =
+        saved == null
+          ? `<span class="small">No verdict yet. It needs ${this._format(least, 0)} hours of both kinds of control at one outdoor temperature.</span>`
+          : `<b>${this._format(Math.abs(saved), 1)}% ${more ? "more" : "less"} electricity</b><div class="small">for the same heat, over ${this._format(hours, 0)} hours with longer cycles: ${this._format(Math.abs(kwh), 1)} kWh ${more ? "more" : "saved"}.</div>`;
+      const top = Math.max(...useful.flatMap((row) => [row.own, row.longer]).map((side) => (side && side.cop) || 0), 1);
+      const bar = (side, name, color) => {
+        if (!side || side.cop == null) return `<div class="cmp-bar"><span class="small">${name}: not measured</span></div>`;
+        const details = `${this._format(side.starts_per_day ?? 0, 0)} starts a day, ${side.run_mean_min == null ? "–" : this._format(side.run_mean_min, 0)} min each, ${this._format(side.hours, 0)} h`;
+        return `<div class="cmp-bar" title="${name}: ${details}"><div style="width:${((side.cop / top) * 100).toFixed(1)}%;background:${color}"></div><span><b>${this._format(side.cop, 2)}</b> <span class="small">${details}</span></span></div>`;
+      };
+      const body = useful
+        .map((row) => {
+          const change = row.saved_pct == null ? "" : `${row.saved_pct < 0 ? "+" : "−"}${this._format(Math.abs(row.saved_pct), 0)}%<span>electricity</span>`;
+          return `<div class="cmp-row"><span>${this._format(row.from, 0)} to ${this._format(row.to, 0)} °C</span><div class="cmp-bars">${bar(row.own, "Own control", "var(--c-own)")}${bar(row.longer, "Longer cycles", "var(--c-longer)")}</div><div class="cmp-saved">${change}</div></div>`;
+        })
+        .join("");
+      const legend = `<div class="legend" style="margin-left:0"><span><span class="swatch" style="background:var(--c-own)"></span>COP, the heat pump's own control</span><span><span class="swatch" style="background:var(--c-longer)"></span>COP, longer cycles</span></div>`;
+      return `${title}<div class="card verdict">${verdict}</div><div class="card cmp">${body}${legend}</div>`;
+    }
+
+    _pumpDays(data) {
+      const days = [...(data.days || []), ...(data.today ? [data.today] : [])].slice(-14).reverse();
+      if (!days.length) return "";
+      const value = (number, digits, unit = "") => (number == null ? "–" : `${this._format(number, digits)}${unit}`);
+      const energy = data.energy;
+      const head = `<tr><th>Day</th><th>Outside</th><th>Starts</th><th>Average run</th>${energy ? "<th>COP</th><th>Electricity</th><th>Heat</th><th>COP, hot water</th>" : ""}<th>Longer cycles</th></tr>`;
+      const body = days
+        .map((day) => {
+          const figures = energy
+            ? `<td>${value(day.cop, 2)}</td><td>${value(day.electricity_kwh, 1, " kWh")}</td><td>${value(day.heat_kwh, 1, " kWh")}</td><td>${value(day.hot_water_cop, 2)}</td>`
+            : "";
+          return `<tr><td>${escapeHtml(day.date)}</td><td>${value(day.outdoor_mean, 1, " °C")}</td><td>${value(day.starts, 0)}</td><td>${value(day.run_mean_min, 0, " min")}</td>${figures}<td>${day.longer_pct ? value(day.longer_pct, 0, "%") : "–"}</td></tr>`;
+        })
+        .join("");
+      return `<h2 class="section">Day by day</h2><p class="small">Heating only, unless it says hot water. The last column is the share of the day with longer cycles on.</p><div class="card table-card"><table class="data">${head}${body}</table></div>`;
+    }
+
+    _pumpCycles(data) {
+      const cycles = (data.cycles || []).slice(-10).reverse();
+      if (!cycles.length) return "";
+      const value = (number, digits, unit = "") => (number == null ? "–" : `${this._format(number, digits)}${unit}`);
+      const head = `<tr><th>Started</th><th>Run</th><th>Pause after it</th>${data.energy ? "<th>COP</th>" : ""}<th>Its water</th><th>Outside</th></tr>`;
+      const body = cycles
+        .map(
+          (cycle) =>
+            `<tr><td>${this._clock(cycle.start)}${cycle.longer ? ' <span class="swatch" style="background:var(--c-longer);margin:0 0 0 6px" title="Longer cycles on"></span>' : ""}</td><td>${value(cycle.run_min, 0, " min")}</td><td>${value(cycle.pause_min, 0, " min")}</td>${data.energy ? `<td>${cycle.mixed ? "–" : value(cycle.cop, 2)}</td>` : ""}<td>${cycle.water_low == null ? "–" : `${value(cycle.water_low, 1)} to ${value(cycle.water_high, 1)} °C`}</td><td>${value(cycle.outdoor, 1, " °C")}</td></tr>`,
+        )
+        .join("");
+      return `<h2 class="section">The last runs</h2><p class="small">A run with hot water or a defrost in it has no COP here. A green mark means longer cycles were on.</p><div class="card table-card"><table class="data">${head}${body}</table></div>`;
+    }
+
     _onClick(event) {
       const button = event.target.closest("button[data-action]");
       if (!button) return;
@@ -874,6 +1123,10 @@
         this._switchControl(button.dataset.on === "1");
         return;
       }
+      if (button.dataset.action === "longer-cycles") {
+        this._switchLongerCycles(button.dataset.on === "1");
+        return;
+      }
       if (button.dataset.action === "away-off") {
         const shared = this._devices().find((device) => device.entities.away);
         if (shared) this._hass.callService("switch", "turn_off", { entity_id: shared.entities.away });
@@ -885,6 +1138,14 @@
       }
       const room = this._rooms().find((item) => item.id === button.dataset.room);
       if (room) this._changeTarget(room, Number(button.dataset.delta));
+    }
+
+    async _switchLongerCycles(on) {
+      const source = this._devices().find((device) => device.entities.longer_cycles);
+      if (!source) return;
+      await this._hass.callService("switch", on ? "turn_on" : "turn_off", { entity_id: source.entities.longer_cycles });
+      if (this._pump) this._pump.at = 0;
+      this._refresh();
     }
 
     _switchControl(on) {

@@ -119,6 +119,8 @@ class CircuitStep:
     learned: float = 0.0  # the correction learned so far, which the one in force moves towards
     learning: bool = False  # whether this step taught the correction
     learned_s: float = 0.0  # how long the correction has learned since its start value
+    # A room that decides the water falls behind its target with its valve open.
+    wants_more: bool = False
 
     @property
     def need(self) -> float | None:
@@ -354,8 +356,9 @@ class CircuitRunner:
         deciding = [room for room in rooms if room.raises_water] or rooms
         highest = max((room.duty for room in deciding), default=None)
         neediest = max(deciding, key=lambda room: room.duty).name if deciding else None
+        wants_more = any(room.duty >= config.raise_duty and room.error >= config.raise_error for room in deciding)
         if self._acting is not Mode.HANDBACK and self._setpoint is not None:
-            self._adjust(deciding, highest, below, step_s, low, high, disturbed)
+            self._adjust(wants_more, highest, below, step_s, low, high, disturbed)
 
         command = None
         if self._acting is Mode.ACTIVE and self._setpoint is not None and actual is not None:
@@ -391,6 +394,7 @@ class CircuitRunner:
             self._learned,
             learning,
             self._learned_s,
+            wants_more and switch_on is not False,
         )
 
     def _wants_on(self, heating: list[bool | None], step_s: float, switch_on: bool | None) -> bool:
@@ -422,7 +426,7 @@ class CircuitRunner:
 
     def _adjust(
         self,
-        rooms: list[RoomDemand],
+        wants_more: bool,
         highest: float | None,
         below: bool,
         step_s: float,
@@ -433,7 +437,6 @@ class CircuitRunner:
         config = self._config
         setpoint = self._setpoint
         assert setpoint is not None
-        wants_more = any(room.duty >= config.raise_duty and room.error >= config.raise_error for room in rooms)
         wants_less = highest is not None and highest < config.lower_duty
         if wants_more and not below and setpoint + config.step <= high + _TOLERANCE:
             # A room falling behind while the heat pump is away is not short of warmer water.

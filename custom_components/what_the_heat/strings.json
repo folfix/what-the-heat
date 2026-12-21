@@ -24,6 +24,10 @@
           "buffer_top_offset": "Buffer top sensor correction",
           "hot_water_entity": "Hot water heating sensor",
           "defrost_entity": "Heat pump defrost sensor",
+          "compressor_entity": "Heat pump compressor",
+          "cycle_band": "Cooling during a rest",
+          "electricity_entity": "Heat pump electricity counter",
+          "heat_entity": "Heat pump heat counter",
           "fireplace_entity": "Fireplace water jacket temperature sensor",
           "fireplace_offset": "Fireplace sensor correction",
           "fireplace_pump_entity": "Fireplace pump",
@@ -38,6 +42,10 @@
           "buffer_top_offset": "The correction added to the buffer top sensor's reading to start from, for a sensor loose in its well or strapped on a pipe. It is then learned from the heat pump's water while the heat pump runs steadily at its target. Changing this value starts the learning over from it. Empty for none.",
           "hot_water_entity": "On, or tank for a three-way valve sensor, while the heat pump heats domestic hot water. The circuits may fall short then and for 30 minutes after, which says nothing about the margin or the circuits' setpoints.",
           "defrost_entity": "On while the heat pump defrosts. Like hot water heating, a defrost sends cold water into the buffer for a while: the circuits may fall short then and for 30 minutes after, which says nothing about the margin or the circuits' setpoints.",
+          "compressor_entity": "On while the compressor runs, or its speed, which is zero while it stands still. Take the one that changes soonest. It is needed for longer cycles, a switch on the What the Heat device, and for the measurements on the Heat pump tab.",
+          "cycle_band": "With longer cycles on, the heat pump starts again only once its water is this far below the temperature the circuits need. More means longer and fewer runs, and cooler water in between. 5 K came out best in simulation.",
+          "electricity_entity": "The heat pump's own counter of the electricity it has used. With the heat counter it gives the COP. The past days still in the recorder are measured too.",
+          "heat_entity": "The heat pump's own counter of the heat it has made.",
           "fireplace_entity": "A fireplace with a water jacket. A quickly warming jacket means a fire has been lit.",
           "fireplace_offset": "Added to the fireplace water jacket sensor's reading. Empty for none.",
           "fireplace_pump_entity": "On while the pump carries heat from the fireplace to the buffer.",
@@ -144,6 +152,10 @@
           "buffer_top_offset": "Buffer top sensor correction",
           "hot_water_entity": "Hot water heating sensor",
           "defrost_entity": "Heat pump defrost sensor",
+          "compressor_entity": "Heat pump compressor",
+          "cycle_band": "Cooling during a rest",
+          "electricity_entity": "Heat pump electricity counter",
+          "heat_entity": "Heat pump heat counter",
           "fireplace_entity": "Fireplace water jacket temperature sensor",
           "fireplace_offset": "Fireplace sensor correction",
           "fireplace_pump_entity": "Fireplace pump",
@@ -158,6 +170,10 @@
           "buffer_top_offset": "The correction added to the buffer top sensor's reading to start from, for a sensor loose in its well or strapped on a pipe. It is then learned from the heat pump's water while the heat pump runs steadily at its target. Changing this value starts the learning over from it. Empty for none.",
           "hot_water_entity": "On, or tank for a three-way valve sensor, while the heat pump heats domestic hot water. The circuits may fall short then and for 30 minutes after, which says nothing about the margin or the circuits' setpoints.",
           "defrost_entity": "On while the heat pump defrosts. Like hot water heating, a defrost sends cold water into the buffer for a while: the circuits may fall short then and for 30 minutes after, which says nothing about the margin or the circuits' setpoints.",
+          "compressor_entity": "On while the compressor runs, or its speed, which is zero while it stands still. Take the one that changes soonest. It is needed for longer cycles, a switch on the What the Heat device, and for the measurements on the Heat pump tab.",
+          "cycle_band": "With longer cycles on, the heat pump starts again only once its water is this far below the temperature the circuits need. More means longer and fewer runs, and cooler water in between. 5 K came out best in simulation.",
+          "electricity_entity": "The heat pump's own counter of the electricity it has used. With the heat counter it gives the COP. The past days still in the recorder are measured too.",
+          "heat_entity": "The heat pump's own counter of the heat it has made.",
           "fireplace_entity": "A fireplace with a water jacket. A quickly warming jacket means a fire has been lit.",
           "fireplace_offset": "Added to the fireplace water jacket sensor's reading. Empty for none.",
           "fireplace_pump_entity": "On while the pump carries heat from the fireplace to the buffer.",
@@ -366,11 +382,21 @@
           "fire": "Fire covers the need",
           "at_limit": "At the highest water temperature",
           "idle": "All circuits switched off",
-          "handed_back": "Handed back"
+          "handed_back": "Handed back",
+          "resting": "Resting between runs"
         }
       },
       "heat_source_writes": {
         "name": "Heat pump writes"
+      },
+      "compressor_starts_today": {
+        "name": "Compressor starts today"
+      },
+      "compressor_run_today": {
+        "name": "Average compressor run today"
+      },
+      "heating_cop_today": {
+        "name": "Heating COP today"
       }
     },
     "switch": {
@@ -379,6 +405,9 @@
       },
       "away": {
         "name": "Away"
+      },
+      "longer_cycles": {
+        "name": "Longer heat pump cycles"
       }
     }
   }

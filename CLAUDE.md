@@ -15,6 +15,7 @@ A Home Assistant custom integration for water-based underfloor heating. Requirem
 - Pilot room comparison: `python -m tests.simulation.pilot`
 - Sun handling comparison: `python -m tests.simulation.sun`
 - Circuit comparison: `python -m tests.simulation.circuit`
+- Longer heat pump cycles comparison: `python -m tests.simulation.heat_pump`
 - Outdoor correction comparison: `python -m tests.simulation.outdoor`
 - Sidebar page with made-up rooms: run `python -m http.server 8765` in the repository root and open `/tests_ha/panel_preview.html`.
 - Integration tests on a real Home Assistant core: `python -m pytest` in an environment with `requirements_test.txt`. On Windows that environment also needs stand-ins for the Unix modules `fcntl` and `resource`.
@@ -28,5 +29,6 @@ A Home Assistant custom integration for water-based underfloor heating. Requirem
 - A new room or circuit starts in active mode, and so does the heat source. Observe mode never writes to a device.
 - The shared sensors, the heat pump, the buffer, the fireplace and the highest water temperature live in the Shared settings entry and change only through Configure. Each circuit is its own entry and lists its rooms. The global water temperature may change over time, so it is set on the sidebar page.
 - Room thermostats are controlled through setpoints only. Do not rely on `hvac_mode: off` for them. A circuit's own thermostat entity, chosen as its switch, is the one exception.
+- Longer heat pump cycles have a switch of their own and change only the heat pump's target. They always yield to the rooms (owner decision, 2026-12-21).
 - Nothing critical may depend on a cloud service: AccuWeather, the eModul cloud of the mixing valves or SmartThings for the heat pump. Every value written must be safe to stay if the service stops, and without readings the integration falls back to what it knows locally.
 - Simulation results compare options. Do not present them as predictions for the real house.

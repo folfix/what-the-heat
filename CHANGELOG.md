@@ -2,6 +2,19 @@
 
 Each version is also a GitHub release with the same notes, which Home Assistant shows when it offers the update.
 
+## 0.24.0
+
+- **Longer heat pump cycles.** A new switch, **Longer heat pump cycles**, off until you turn it on. In mild weather the heat pump makes more heat than the house takes, so it starts about a hundred times a day for under 5 minutes, and its first minutes make little heat. With the switch on:
+  - after each run the heat pump is asked for water 5 K cooler than the circuits need, so it rests until the buffer has really cooled, and then starts by itself;
+  - as soon as it runs, it is asked for the full temperature again;
+  - the rooms come first. A rest does not begin, or ends, when a circuit is short of heat or a room falls behind with its valve open. Rooms set not to raise the water do not count;
+  - nothing else changes. Switching it off gives the full temperature back at once, and in frost, when the heat pump runs for hours anyway, it does nothing.
+  - In simulation this meant 17 starts a day instead of 114 and about 17% less electricity at 8 °C outside, with the rooms just as steady.
+- **A new Heat pump tab** on the page, for the technical side: the switch, what the heat pump does now, its water and its compressor over the last 24 hours, starts and run times, and the COP by day and by run.
+- **What it really does to the COP.** The tab compares longer cycles with the heat pump's own control at the same outdoor temperatures, since the COP depends mostly on the weather. The days still in Home Assistant's history are measured at the first start, so the comparison has something to compare with. A verdict needs 6 hours of both kinds at one temperature.
+- **New sensors:** Compressor starts today, Average compressor run today and Heating COP today.
+- **To set up:** under Settings → Devices & services → What the Heat → Shared settings → Configure, choose the **Heat pump compressor** (its speed is best, since it changes first) and the heat pump's **electricity** and **heat counters**. **Cooling during a rest** is the 5 K. The switch and the tab's contents appear once the compressor is chosen.
+
 ## 0.23.0
 
 - **Away mode.** A new **Away** switch on the What the Heat device, for trips and holidays:

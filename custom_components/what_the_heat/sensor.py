@@ -275,7 +275,25 @@ def _heat_pump_attributes(data: HouseData) -> dict[str, Any]:
         "buffer_correction": None if step is None else round(step.buffer_correction, 2),
         "heat_pump_mode": None if reading is None else reading.hvac_mode,
         "heat_pump_setpoint": None if reading is None else reading.target,
+        "full_target": None if step is None else step.full_target,
+        "resting": None if step is None else step.resting,
+        "compressor": data.compressor,
     }
+
+
+def _house_today(key: str) -> Callable[[HouseData], Any]:
+    return lambda data: data.today.get(key) if data.today else None
+
+
+def _cop_attributes(data: HouseData) -> dict[str, Any]:
+    today = data.today or {}
+    keys = ("electricity_kwh", "heat_kwh", "outdoor_mean", "hot_water_electricity_kwh", "hot_water_heat_kwh", "hot_water_cop")
+    return {key: today.get(key) for key in keys}
+
+
+def _starts_attributes(data: HouseData) -> dict[str, Any]:
+    today = data.today or {}
+    return {key: today.get(key) for key in ("run_h", "longer_pct", "rests", "given_up")}
 
 
 HOUSE_SENSORS = (
@@ -302,6 +320,32 @@ HOUSE_SENSORS = (
     ),
 )
 
+# Only while the compressor is known.
+CYCLE_SENSORS = (
+    HouseSensorDescription(
+        key="compressor_starts_today",
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        value=_house_today("starts"),
+        attributes=_starts_attributes,
+    ),
+    HouseSensorDescription(
+        key="compressor_run_today",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.MINUTES,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+        value=_house_today("run_mean_min"),
+    ),
+)
+# Only with both of the heat pump's counters.
+COP_SENSOR = HouseSensorDescription(
+    key="heating_cop_today",
+    state_class=SensorStateClass.MEASUREMENT,
+    suggested_display_precision=2,
+    value=_house_today("cop"),
+    attributes=_cop_attributes,
+)
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -311,8 +355,12 @@ async def async_setup_entry(
     """Add the sensors of a room, a circuit or the heat source, and remove one that older versions had."""
     if is_settings_entry(entry):
         house: HouseCoordinator = entry.runtime_data
-        if house.has_heat_pump:
-            async_add_entities(HouseSensor(house, description) for description in HOUSE_SENSORS)
+        descriptions = list(HOUSE_SENSORS) if house.has_heat_pump else []
+        if house.has_compressor:
+            descriptions.extend(CYCLE_SENSORS)
+        if house.has_energy:
+            descriptions.append(COP_SENSOR)
+        async_add_entities(HouseSensor(house, description) for description in descriptions)
         return
     if is_circuit_entry(entry):
         async_add_entities(CircuitSensor(entry.runtime_data, description) for description in CIRCUIT_SENSORS)

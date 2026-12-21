@@ -40,12 +40,13 @@
   const SOURCE_KEYS = {
     heat_source_mode: "select", heat_pump_target: "sensor", heat_source_status: "sensor", heat_source_writes: "sensor",
     heat_source_problem: "binary_sensor", fire: "binary_sensor", control: "switch", away: "switch",
+    longer_cycles: "switch",
   };
   const CIRCUITS = [
     { id: "basement", name: "Lower floor", mode: "active", setpoint: 29, valve: 29, water: 33.9, correction: 5, status: "normal", rooms: ["kitchen", "office"], neediest: "Old Kitchen", highest: 100, writes: 4, problem: false },
     { id: "ground", name: "Ground floor", mode: "observe", setpoint: 31, valve: 32, water: 31.9, status: "below_setpoint", rooms: ["bedroom"], neediest: "A bedroom with a really quite long name that has to wrap", highest: 64, writes: 0, problem: false },
   ];
-  const SOURCE = { control: "on", away: "on", mode: "active", target: 25, status: "fire", need: 33, margin: 2.5, buffer: 35.2, water: 34.6, hotWater: false, defrost: false, disturbed: true, fire: "on", jacket: 52, writes: 7, problem: false };
+  const SOURCE = { longer_cycles: "on", resting: true, compressor: false, control: "on", away: "on", mode: "active", target: 25, status: "fire", need: 33, margin: 2.5, buffer: 35.2, water: 34.6, hotWater: false, defrost: false, disturbed: true, fire: "on", jacket: 52, writes: 7, problem: false };
   const ROOMS = [
     { id: "kitchen", name: "Old Kitchen", area: "Basement", mode: "observe", fire: 0, fireWeight: 0, temp: 18.9, target: 21, action: "idle", duty: 100, band: 0, rms: 2.1, heating: 0, off: 0.02, writes: 0, resends: 0, valve: "on", reasons: [], learned: null, source: "thermostat", hours: 3, sun: 0, sunnyDays: 0, sunActive: false },
     { id: "office", name: "Office", area: "Basement", mode: "active", fire: -18, fireWeight: 24, temp: 21.1, target: 21, action: "heating", duty: 37, band: 98.4, rms: 0.08, heating: 36.5, off: 1.1, writes: 31, resends: 0, valve: "on", reasons: [], learned: 36, source: "controller", hours: 194, sun: 0, sunnyDays: 1, sunActive: false, colder: -1.3, outdoorCorrection: -2 },
@@ -82,9 +83,9 @@
   };
   const sourceState = (key) => {
     const base = { last_updated: String(Date.now()), attributes: {} };
-    if (key === "heat_pump_target") return { ...base, state: String(SOURCE.target), attributes: { need: SOURCE.need, margin: SOURCE.margin, buffer_top: SOURCE.buffer, hot_water: SOURCE.hotWater, defrost: SOURCE.defrost, disturbed: SOURCE.disturbed, heat_pump_water: SOURCE.water } };
+    if (key === "heat_pump_target") return { ...base, state: String(SOURCE.target), attributes: { need: SOURCE.need, margin: SOURCE.margin, buffer_top: SOURCE.buffer, hot_water: SOURCE.hotWater, defrost: SOURCE.defrost, disturbed: SOURCE.disturbed, heat_pump_water: SOURCE.water, full_target: 36.1, resting: SOURCE.resting, compressor: SOURCE.compressor } };
     if (key === "fire") return { ...base, state: SOURCE.fire, attributes: { jacket_temperature: SOURCE.jacket, pump: true } };
-    if (key === "control" || key === "away") return { ...base, state: SOURCE[key] };
+    if (key === "control" || key === "away" || key === "longer_cycles") return { ...base, state: SOURCE[key] };
     if (key === "heat_source_problem") return { ...base, state: SOURCE.problem ? "on" : "off", attributes: { reasons: [] } };
     const value = { heat_source_mode: SOURCE.mode, heat_source_status: SOURCE.status, heat_source_writes: SOURCE.writes }[key];
     return { ...base, state: String(value) };
@@ -108,6 +109,41 @@
       }
     });
   }
+  // A made-up day: short cycles on the heat pump's own control, then hot water, then longer cycles.
+  const pumpDetails = () => {
+    const now = Math.floor(Date.now() / 1000);
+    const samples = [];
+    for (let time = now - 86400; time <= now; time += 120) {
+      const hour = (time - now + 86400) / 3600;
+      let row;
+      if ((hour > 4 && hour < 4.6) || (hour > 18 && hour < 18.6)) row = [time, 36.1, 40 + ((hour * 10) % 10) * 3, "hot_water"];
+      else if (hour < 12) row = [time, 36.1, (time / 120) % 4 < 2 ? 37.2 : 35.1, (time / 120) % 4 < 2 ? "run" : "off"];
+      else {
+        const phase = ((time - now + 86400) % 4800) / 4800;
+        row = phase < 0.5 ? [time, 36.1, 32 + phase * 10, "run"] : [time, 31.1, 35.5 - (phase - 0.5) * 9, "rest"];
+      }
+      samples.push(row);
+    }
+    const side = (hours, starts, run, cop) => ({ hours, starts, starts_per_day: (starts / hours) * 24, run_mean_min: run, cop });
+    const day = (date, outdoor, starts, run, cop, longer) => ({ date, outdoor_mean: outdoor, starts, run_mean_min: run, cop, electricity_kwh: 19.4, heat_kwh: 19.4 * cop, hot_water_cop: 2.31, hot_water_electricity_kwh: 4.2, longer_pct: longer, rests: longer ? 14 : 0, given_up: longer ? 2 : 0 });
+    return {
+      available: true, energy: true, reading_history: false, longer_cycles: SOURCE.longer_cycles === "on", band: 5,
+      current: { start: now - 3200, run_min: 38.4, pause_min: 14.9 },
+      today: day("2026-01-14", 6.8, 9, 41, 3.31, 62),
+      days: [day("2026-01-09", -4.1, 12, 96, 2.51, 0), day("2026-01-10", 1.2, 48, 21, 2.74, 0), day("2026-01-11", 4.4, 83, 6, 2.83, 0), day("2026-01-12", 7.1, 117, 4.7, 2.79, 0), day("2026-01-13", 8.3, 64, 18, 3.02, 45)],
+      cycles: Array.from({ length: 12 }, (_, index) => ({ start: now - (13 - index) * 4800, run_min: index < 4 ? 4.7 : 38 + index, pause_min: index < 4 ? 3.6 : 35, cop: index < 4 ? 2.7 : 3.35, outdoor: 6.8, water_low: index < 4 ? 35.1 : 30.9, water_high: 37.2, longer: index >= 4, mixed: index === 7 })),
+      samples,
+      comparison: {
+        rows: [
+          { from: -6, to: -4, own: side(31, 14, 118, 2.48), longer: null, saved_pct: null },
+          { from: 4, to: 6, own: side(26, 84, 7, 2.86), longer: side(4, 3, 36, 3.21), saved_pct: null },
+          { from: 6, to: 8, own: side(44, 205, 4.8, 2.79), longer: side(19, 14, 39, 3.33), saved_pct: 16.2 },
+          { from: 8, to: 10, own: side(38, 176, 4.7, 2.92), longer: side(9, 6, 40, 3.44), saved_pct: 15.1 },
+        ],
+        saved_pct: 15.9, saved_kwh: 3.4, hours: 28, min_hours: 6,
+      },
+    };
+  };
   const panel = document.getElementById("panel");
   let rooms = ROOMS;
   let circuits = CIRCUITS;
@@ -143,7 +179,8 @@
     }
     hass.callService = (domain, service, data) => {
       if (domain === "switch") {
-        SOURCE[data.entity_id.endsWith("away") ? "away" : "control"] = service === "turn_on" ? "on" : "off";
+        const key = data.entity_id.endsWith("away") ? "away" : data.entity_id.endsWith("longer_cycles") ? "longer_cycles" : "control";
+        SOURCE[key] = service === "turn_on" ? "on" : "off";
         panel.hass = build();
         return;
       }
@@ -176,8 +213,13 @@
       }
       return result;
     };
-    // Stands in for the report that the integration makes from the recorder.
-    hass.fetchWithAuth = async () => {
+    // Stands in for the report that the integration makes from the recorder, and for the heat pump's cycles.
+    hass.themes = { darkMode: document.body.className === "dark" };
+    hass.fetchWithAuth = async (url) => {
+      if (url.endsWith("/heat_pump")) {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        return new Response(JSON.stringify(pumpDetails()), { headers: { "Content-Type": "application/json" } });
+      }
       await new Promise((resolve) => setTimeout(resolve, 800));
       const report = { report: { days: 7 }, rooms: rooms.map((room) => ({ title: room.name })), history: {} };
       return new Response(JSON.stringify(report), {

@@ -26,6 +26,7 @@ from pytest_homeassistant_custom_component.common import (
 from pytest_homeassistant_custom_component.components.recorder.common import async_wait_recording_done
 
 from custom_components.what_the_heat.const import (
+    CONF_CYCLE_BAND,
     CONF_MAX_WATER,
     CONF_OUTDOOR_ENTITY,
     CONF_PHASE_OFFSET,
@@ -181,7 +182,12 @@ async def test_the_first_setup_asks_for_the_shared_settings(hass: HomeAssistant)
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == SETTINGS_TITLE
-    assert result["result"].options == {CONF_OUTDOOR_ENTITY: OUTDOOR, CONF_PV_ENTITY: PV, CONF_MAX_WATER: 38}
+    assert result["result"].options == {
+        CONF_OUTDOOR_ENTITY: OUTDOOR,
+        CONF_PV_ENTITY: PV,
+        CONF_MAX_WATER: 38,
+        CONF_CYCLE_BAND: 5,
+    }
     await hass.async_block_till_done()
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
     assert result["type"] is FlowResultType.MENU

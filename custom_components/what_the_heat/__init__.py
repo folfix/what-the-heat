@@ -44,6 +44,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await house.async_load()
         await house.async_config_entry_first_refresh()
         entry.runtime_data = house
+        house.async_start()
         await hass.config_entries.async_forward_entry_setups(entry, SHARED_PLATFORMS)
         return True
 
@@ -114,6 +115,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
             await async_hand_back_heat_pump(hass, heat_pump)
         await async_apply_settings(hass, {})
         await store.async_remove()
+        await Store(hass, STORAGE_VERSION, f"{DOMAIN}.heat_pump_log").async_remove()
         return
     await Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}").async_remove()
 

@@ -1,4 +1,4 @@
-"""The switches of the whole house: control, for when anything goes wrong, and away."""
+"""The switches of the whole house: control, for when anything goes wrong, away, and longer heat pump cycles."""
 
 from __future__ import annotations
 
@@ -22,7 +22,11 @@ async def async_setup_entry(
 ) -> None:
     """Add the switches, which belong to the shared settings."""
     if is_settings_entry(entry):
-        async_add_entities([ControlSwitch(entry.runtime_data), AwaySwitch(entry.runtime_data)])
+        house: HouseCoordinator = entry.runtime_data
+        switches: list[SwitchEntity] = [ControlSwitch(house), AwaySwitch(house)]
+        if house.has_compressor:
+            switches.append(LongerCyclesSwitch(house))
+        async_add_entities(switches)
 
 
 class ControlSwitch(HouseEntity, SwitchEntity):
@@ -77,3 +81,29 @@ class AwaySwitch(HouseEntity, SwitchEntity):
         """Bring the rooms back to their own targets."""
         await async_set_away(self.hass, False)
         self.async_write_ha_state()
+
+
+class LongerCyclesSwitch(HouseEntity, SwitchEntity):
+    """On while the heat pump rests after each run, so that it runs less often and for longer.
+
+    It changes nothing but the heat pump's target: the rooms and the circuits work the same
+    either way, and switching it off gives the full target back at once.
+    """
+
+    _attr_icon = "mdi:timer-sand"
+
+    def __init__(self, coordinator: HouseCoordinator) -> None:
+        super().__init__(coordinator, "longer_cycles")
+
+    @property
+    def is_on(self) -> bool:
+        """Return whether the heat pump rests after each run."""
+        return self.coordinator.settings.longer_cycles
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Let the heat pump rest after each run."""
+        await self.coordinator.async_set_longer_cycles(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Leave the heat pump's cycles to the heat pump."""
+        await self.coordinator.async_set_longer_cycles(False)

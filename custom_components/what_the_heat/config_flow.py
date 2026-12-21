@@ -31,10 +31,14 @@ from .const import (
     CONF_BUFFER_OFFSET,
     CONF_CLOSED_PRESET,
     CONF_CLOSED_PRESET_ENTITY,
+    CONF_COMPRESSOR_ENTITY,
+    CONF_CYCLE_BAND,
     CONF_DEFROST_ENTITY,
+    CONF_ELECTRICITY_ENTITY,
     CONF_FIREPLACE_ENTITY,
     CONF_FIREPLACE_OFFSET,
     CONF_FIREPLACE_PUMP_ENTITY,
+    CONF_HEAT_ENTITY,
     CONF_HEAT_PUMP_ENTITY,
     CONF_HOT_WATER_ENTITY,
     CONF_KIND,
@@ -58,6 +62,7 @@ from .const import (
     CONF_VALVE_OPENING_ENTITY,
     CONF_THERMOSTAT,
     DEFAULT_CLOSED_PRESET,
+    DEFAULT_CYCLE_BAND,
     DEFAULT_MIN_SETPOINT,
     DEFAULT_OPEN_PRESET,
     DEFAULT_LOWER_DUTY,
@@ -66,11 +71,13 @@ from .const import (
     DEFAULT_TARGET,
     DOMAIN,
     KIND_CIRCUIT,
+    MAX_CYCLE_BAND,
     MAX_TARGET,
     MAX_LOWER_DUTY,
     MAX_SENSOR_OFFSET,
     DEFAULT_MAX_WATER_TEMPERATURE,
     MAX_WATER_TEMPERATURE,
+    MIN_CYCLE_BAND,
     MIN_LOWER_DUTY,
     MIN_TARGET,
     MIN_WATER_TEMPERATURE,
@@ -97,6 +104,7 @@ def _water() -> NumberSelector:
     )
 
 
+_ENERGY_COUNTER = EntitySelector(EntitySelectorConfig(domain="sensor", device_class=SensorDeviceClass.ENERGY))
 _TEMPERATURE_SENSOR = EntitySelector(EntitySelectorConfig(domain="sensor", device_class=SensorDeviceClass.TEMPERATURE))
 
 
@@ -122,6 +130,18 @@ SHARED_SCHEMA = vol.Schema(
         vol.Optional(CONF_BUFFER_OFFSET): _offset(),
         vol.Optional(CONF_HOT_WATER_ENTITY): EntitySelector(EntitySelectorConfig(domain=["sensor", BINARY_SENSOR_DOMAIN])),
         vol.Optional(CONF_DEFROST_ENTITY): EntitySelector(EntitySelectorConfig(domain=BINARY_SENSOR_DOMAIN)),
+        vol.Optional(CONF_COMPRESSOR_ENTITY): EntitySelector(EntitySelectorConfig(domain=["sensor", BINARY_SENSOR_DOMAIN])),
+        vol.Optional(CONF_CYCLE_BAND, default=DEFAULT_CYCLE_BAND): NumberSelector(
+            NumberSelectorConfig(
+                min=MIN_CYCLE_BAND,
+                max=MAX_CYCLE_BAND,
+                step=0.5,
+                mode=NumberSelectorMode.BOX,
+                unit_of_measurement=UnitOfTemperature.KELVIN,
+            )
+        ),
+        vol.Optional(CONF_ELECTRICITY_ENTITY): _ENERGY_COUNTER,
+        vol.Optional(CONF_HEAT_ENTITY): _ENERGY_COUNTER,
         vol.Optional(CONF_FIREPLACE_ENTITY): _TEMPERATURE_SENSOR,
         vol.Optional(CONF_FIREPLACE_OFFSET): _offset(),
         vol.Optional(CONF_FIREPLACE_PUMP_ENTITY): EntitySelector(
