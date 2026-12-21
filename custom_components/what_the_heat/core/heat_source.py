@@ -334,23 +334,26 @@ class HeatSourceRunner:
         else:
             self._idle_s = 0.0
         idle = self._idle_s >= config.idle_after_s
-        target = None
+        full_target = target = heating_target = None
         if not handed_back:
             assert need is not None
-            target = low if self._fire_hold or idle else self._clamp(need + self._margin, low, high)
-        full_target = target
+            heating_target = self._clamp(need + self._margin, low, high)
+            full_target = target = low if self._fire_hold or idle else heating_target
         may_rest = (
             longer_cycles
             and self._acting is Mode.ACTIVE
             and reading.hvac_mode == config.control_mode
             and not handed_back
             and not self._fire_hold
-            and not idle
             and not away
         )
         needed = short or any(circuit.wants_more for circuit in circuits)
-        cycle_event = self._cycles.step(step_s, compressor, reading.current, full_target, may_rest, needed)
-        resting = self._cycles.resting
+        cycle_event = None
+        # Right after a start the circuits and the heat pump may not be there yet: a rest waits for them.
+        # It also goes on while every circuit is off, so that a buffer still warm is used first afterwards.
+        if not waiting and reading.hvac_mode is not None:
+            cycle_event = self._cycles.step(step_s, compressor, reading.current, heating_target, may_rest, needed)
+        resting = self._cycles.resting and not idle
         if full_target is not None and not handed_back:
             if self._acting is Mode.ACTIVE and not disturbed and not self._fire_hold and not idle and not resting:
                 delivering = reading.current is None or reading.current >= full_target - config.delivery_tolerance
@@ -366,6 +369,7 @@ class HeatSourceRunner:
             learned = self._buffer_learned + (reference - raw_buffer - self._buffer_learned) * weight
             self._buffer_learned = max(-config.max_offset, min(config.max_offset, learned))
 
+        resting = resting and target is not None
         if handed_back:
             status = HeatSourceStatus.HANDED_BACK
         elif idle:

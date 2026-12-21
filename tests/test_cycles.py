@@ -189,6 +189,24 @@ class RestingHeatSourceTest(unittest.TestCase):
         self.minutes(1, True, 45.0, hot_water=True)
         self.assertEqual(self.target, 35.0)
 
+    def test_a_rest_goes_on_when_the_circuits_come_back(self) -> None:
+        self.minutes(5, True, 35.8)
+        self.minutes(3, False, 34.0)
+        off = [CircuitNeed(34.0, False, running=False)]
+        step = self.minutes(30, False, 33.5, off)
+        self.assertEqual((step.status, self.target), (HeatSourceStatus.IDLE, 25.0))
+        self.assertFalse(step.resting)
+        # The buffer is still warm, so the heat pump does not start for it.
+        step = self.minutes(1, False, 33.0)
+        self.assertEqual((step.status, self.target), (HeatSourceStatus.RESTING, 30.0))
+
+    def test_a_buffer_that_cooled_meanwhile_is_heated_at_once(self) -> None:
+        self.minutes(5, True, 35.8)
+        self.minutes(3, False, 34.0)
+        self.minutes(30, False, 28.0, [CircuitNeed(34.0, False, running=False)])
+        step = self.minutes(1, False, 28.0)
+        self.assertEqual((step.status, self.target), (HeatSourceStatus.NORMAL, 35.0))
+
     def test_no_rest_in_observe_or_hand_back_mode(self) -> None:
         for mode in (Mode.OBSERVE, Mode.HANDBACK):
             self.runner = HeatSourceRunner(HeatSourceConfig(max_water=40.0), mode, margin=1.0, margin_rules=2)
@@ -202,6 +220,10 @@ class RestingHeatSourceTest(unittest.TestCase):
         stored = self.runner.snapshot()
         self.assertTrue(stored["resting"])
         self.runner = HeatSourceRunner(HeatSourceConfig(max_water=40.0), margin=1.0, margin_rules=2, resting=True)
+        # At first neither the circuits nor the heat pump are there.
+        step = self.runner.step(self.now, [], HeatPumpReading(), longer_cycles=True)
+        self.assertEqual((step.resting, step.commands), (False, ()))
+        self.now += MINUTE
         step = self.minutes(2, False, 33.0)
         self.assertTrue(step.resting)
         self.assertEqual(self.target, 30.0)

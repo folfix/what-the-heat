@@ -2,6 +2,12 @@
 
 Each version is also a GitHub release with the same notes, which Home Assistant shows when it offers the update.
 
+## 0.24.2
+
+- **A rest of the heat pump goes on when the circuits come back.** When every circuit had been off for a while, the heat pump started as soon as one of them needed heat, although the buffer was still warm. With longer cycles on it now uses the warm water first.
+- A rest really survives a restart of Home Assistant now. In the first seconds, before the circuits were there, it was forgotten.
+- The Heat pump tab no longer lists longer cycles as not measured at every outdoor temperature.
+
 ## 0.24.1
 
 - **COP of the last run**, a new sensor: the heat of the heat pump's last run for each unit of electricity used in it and in the pause after it, with their lengths. It suits a chart better than the momentary COP, which jumps because the heat pump's counters do not change at the same moment. Runs with hot water or a defrost in them are left out.

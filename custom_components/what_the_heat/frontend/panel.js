@@ -1070,7 +1070,7 @@
       const body = useful
         .map((row) => {
           const change = row.saved_pct == null ? "" : `${row.saved_pct < 0 ? "+" : "−"}${this._format(Math.abs(row.saved_pct), 0)}%<span>electricity</span>`;
-          return `<div class="cmp-row"><span>${this._format(row.from, 0)} to ${this._format(row.to, 0)} °C</span><div class="cmp-bars">${bar(row.own, "Own control", "var(--c-own)")}${bar(row.longer, "Longer cycles", "var(--c-longer)")}</div><div class="cmp-saved">${change}</div></div>`;
+          return `<div class="cmp-row"><span>${this._format(row.from, 0)} to ${this._format(row.to, 0)} °C</span><div class="cmp-bars">${row.own ? bar(row.own, "Own control", "var(--c-own)") : ""}${row.longer ? bar(row.longer, "Longer cycles", "var(--c-longer)") : ""}</div><div class="cmp-saved">${change}</div></div>`;
         })
         .join("");
       const legend = `<div class="legend" style="margin-left:0"><span><span class="swatch" style="background:var(--c-own)"></span>COP, the heat pump's own control</span><span><span class="swatch" style="background:var(--c-longer)"></span>COP, longer cycles</span></div>`;
