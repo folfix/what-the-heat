@@ -397,6 +397,9 @@
       },
       "heating_cop_today": {
         "name": "Heating COP today"
+      },
+      "last_run_cop": {
+        "name": "COP of the last run"
       }
     },
     "switch": {

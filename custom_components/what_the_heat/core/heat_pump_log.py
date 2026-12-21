@@ -213,6 +213,11 @@ class HeatPumpLog:
         return self._cycle.row() if self._cycle else None
 
     @property
+    def last_run(self) -> dict | None:
+        """Return the last completed cycle whose COP is known: a run and the pause after it."""
+        return next((cycle for cycle in reversed(self._cycles) if cycle["cop"] is not None), None)
+
+    @property
     def samples(self) -> list[list]:
         """Return the last day as [time, asked, water, state] rows, oldest first."""
         return list(self._samples)
@@ -221,7 +226,7 @@ class HeatPumpLog:
         """Add the interval since the last call to the given date."""
         dt_s = 0.0 if self._last_s is None else now_s - self._last_s
         last = self._last
-        gap = last is None or dt_s <= 0 or dt_s > MAX_GAP_S
+        gap = last is None or dt_s < 0 or dt_s > MAX_GAP_S
         electricity = 0.0 if gap else _used(last.electricity, minute.electricity)
         heat = 0.0 if gap else _used(last.heat, minute.heat)
         # A counter that is missing for a moment keeps its last value, so nothing is lost.

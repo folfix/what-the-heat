@@ -52,6 +52,7 @@ class HeatPumpLogTest(unittest.TestCase):
         self.assertEqual(len(cycles), 9)
         self.assertEqual((cycles[0]["run_min"], cycles[0]["pause_min"]), (4.0, 5.0))
         self.assertEqual(cycles[-1]["cop"], 3.0)
+        self.assertEqual(self.log.last_run, cycles[-1])
 
     def test_hot_water_is_kept_apart(self) -> None:
         self.pump.cycles(3, 5, 4)
@@ -62,6 +63,10 @@ class HeatPumpLogTest(unittest.TestCase):
         self.assertEqual(today["starts"], 3)
         self.assertAlmostEqual(today["hot_water_electricity_kwh"], 1.5)
         self.assertEqual(today["hot_water_cop"], 2.0)
+        # The run with hot water in it has no COP, so the one before it stays the last.
+        self.pump.minutes(5, True)
+        self.assertTrue(self.log.cycles[-1]["mixed"])
+        self.assertEqual(self.log.last_run["cop"], 3.0)
 
     def test_a_day_is_closed_when_the_date_changes(self) -> None:
         self.pump.cycles(5, 5, 4, date="2026-01-01")
@@ -116,6 +121,15 @@ class HeatPumpLogTest(unittest.TestCase):
         self.pump.minutes(1, True, electricity=None)
         self.pump.minutes(1, True)
         self.assertAlmostEqual(self.log.today["electricity_kwh"], before + 0.04, places=2)
+
+    def test_two_readings_at_one_moment_are_no_gap(self) -> None:
+        self.pump.minutes(3, True)
+        self.log.add(self.pump.now, "day 0", PumpMinute(compressor=True, electricity=self.pump.electricity, heat=self.pump.heat))
+        self.pump.minutes(3, True)
+        self.pump.minutes(3, False)
+        self.pump.minutes(1, True)
+        self.assertFalse(self.log.last_run["mixed"])
+        self.assertEqual(self.log.today["starts"], 2)
 
     def test_counts_rests_and_those_given_up(self) -> None:
         self.pump.minutes(5, True, longer=True)

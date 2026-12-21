@@ -2,6 +2,11 @@
 
 Each version is also a GitHub release with the same notes, which Home Assistant shows when it offers the update.
 
+## 0.24.1
+
+- **COP of the last run**, a new sensor: the heat of the heat pump's last run for each unit of electricity used in it and in the pause after it, with their lengths. It suits a chart better than the momentary COP, which jumps because the heat pump's counters do not change at the same moment. Runs with hot water or a defrost in them are left out.
+- A rest and the measurements are now saved whenever Home Assistant stops, not only every few minutes. Until now a restart could end a rest early and lose up to 15 minutes of the measurements.
+
 ## 0.24.0
 
 - **Longer heat pump cycles.** A new switch, **Longer heat pump cycles**, off until you turn it on. In mild weather the heat pump makes more heat than the house takes, so it starts about a hundred times a day for under 5 minutes, and its first minutes make little heat. With the switch on:

@@ -291,6 +291,11 @@ def _cop_attributes(data: HouseData) -> dict[str, Any]:
     return {key: today.get(key) for key in keys}
 
 
+def _last_run_attributes(data: HouseData) -> dict[str, Any]:
+    last = data.last_run or {}
+    return {key: last.get(key) for key in ("run_min", "pause_min", "outdoor", "longer")}
+
+
 def _starts_attributes(data: HouseData) -> dict[str, Any]:
     today = data.today or {}
     return {key: today.get(key) for key in ("run_h", "longer_pct", "rests", "given_up")}
@@ -338,12 +343,21 @@ CYCLE_SENSORS = (
     ),
 )
 # Only with both of the heat pump's counters.
-COP_SENSOR = HouseSensorDescription(
-    key="heating_cop_today",
-    state_class=SensorStateClass.MEASUREMENT,
-    suggested_display_precision=2,
-    value=_house_today("cop"),
-    attributes=_cop_attributes,
+COP_SENSORS = (
+    HouseSensorDescription(
+        key="heating_cop_today",
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=2,
+        value=_house_today("cop"),
+        attributes=_cop_attributes,
+    ),
+    HouseSensorDescription(
+        key="last_run_cop",
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=2,
+        value=lambda data: data.last_run["cop"] if data.last_run else None,
+        attributes=_last_run_attributes,
+    ),
 )
 
 
@@ -359,7 +373,7 @@ async def async_setup_entry(
         if house.has_compressor:
             descriptions.extend(CYCLE_SENSORS)
         if house.has_energy:
-            descriptions.append(COP_SENSOR)
+            descriptions.extend(COP_SENSORS)
         async_add_entities(HouseSensor(house, description) for description in descriptions)
         return
     if is_circuit_entry(entry):

@@ -75,6 +75,7 @@ class HouseData:
     defrost: bool | None = None
     compressor: bool | None = None
     today: dict[str, Any] | None = None  # the heat pump's day so far
+    last_run: dict[str, Any] | None = None  # its last run with the pause after it
 
 
 async def async_hand_back_heat_pump(hass: HomeAssistant, entity_id: str, config: HeatSourceConfig | None = None) -> None:
@@ -156,8 +157,8 @@ class HouseCoordinator(DataUpdateCoordinator[HouseData]):
         self.log = HeatPumpLog()
         # While the time before the measurements is read from the recorder, nothing is added.
         self.reading_history = False
-        self._last_log_save_s = dt_util.utcnow().timestamp()
-        self._last_save_s = dt_util.utcnow().timestamp()
+        self._last_log_save_s = 0.0
+        self._last_save_s = 0.0
         self._notified = False
         self._follow_up: CALLBACK_TYPE | None = None
 
@@ -334,13 +335,16 @@ class HouseCoordinator(DataUpdateCoordinator[HouseData]):
             self._update_notification(NOT_FOLLOWING in step.problems)
             if now_s - self._last_save_s >= SAVE_INTERVAL_S:
                 self._last_save_s = now_s
-                self._store.async_delay_save(self.snapshot, 1)
+                # A save is always due, so that Home Assistant writes the latest state when it stops.
+                self._store.async_delay_save(self.snapshot, SAVE_INTERVAL_S)
             self._measure(now_s, step, reading, compressor, hot_water, defrost)
         # The circuits hold their timers while the heat pump is away or the buffer recovers.
         settings.heat_source_disturbed = step is not None and step.disturbed
         settings.heat_pump_reference = None if step is None else step.reference
-        today = self.log.today if self.has_compressor else None
-        return HouseData(step, reading, fire, jacket, fire_pump, buffer_top, hot_water, defrost, compressor, today)
+        today, last_run = (self.log.today, self.log.last_run) if self.has_compressor else (None, None)
+        return HouseData(
+            step, reading, fire, jacket, fire_pump, buffer_top, hot_water, defrost, compressor, today, last_run
+        )
 
     def _measure(
         self,
@@ -372,7 +376,8 @@ class HouseCoordinator(DataUpdateCoordinator[HouseData]):
         self.log.add(now_s, local_date(now_s), minute)
         if now_s - self._last_log_save_s >= LOG_SAVE_INTERVAL_S:
             self._last_log_save_s = now_s
-            self._log_store.async_delay_save(self.log.snapshot, 1)
+            # Taken when it is written, since the log may be replaced meanwhile.
+            self._log_store.async_delay_save(lambda: self.log.snapshot(), LOG_SAVE_INTERVAL_S)
 
     def _schedule_follow_up(self) -> None:
         if self._follow_up is not None:

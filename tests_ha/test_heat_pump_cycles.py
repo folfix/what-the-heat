@@ -145,6 +145,9 @@ async def test_the_sensors_show_the_cycles(hass: HomeAssistant, pump: Pump) -> N
     assert float(hass.states.get(RUN).state) == pytest.approx(5.0, abs=0.3)
     # 60 Wh of heat from every 20 Wh of electricity, although the counters have other units.
     assert float(hass.states.get(COP).state) == pytest.approx(3.0, abs=0.01)
+    last = hass.states.get("sensor.what_the_heat_cop_of_the_last_run")
+    assert float(last.state) == pytest.approx(3.0, abs=0.01)
+    assert last.attributes["run_min"] == pytest.approx(5.0, abs=1.0)
     details = settings.runtime_data.details()
     assert details["available"] and details["energy"] and not details["longer_cycles"]
     assert details["band"] == 5.0
@@ -152,6 +155,22 @@ async def test_the_sensors_show_the_cycles(hass: HomeAssistant, pump: Pump) -> N
     assert len(details["cycles"]) == 3
     assert details["comparison"]["rows"][0]["from"] == 6
     assert details["samples"][-1][3] == "off"
+
+
+async def test_a_stop_of_home_assistant_keeps_the_rest_and_the_measurements(
+    hass: HomeAssistant, hass_storage, pump: Pump
+) -> None:
+    settings = await add_settings(hass, **ENTITIES)
+    await add_circuit(hass, [])
+    await switch(hass, True)
+    await pump.minutes(settings, 6, 30, 35.8)
+    await pump.minutes(settings, 2, 0, 34.0)
+    assert hass.states.get(STATUS).state == "resting"
+    await hass.async_stop(force=True)
+    assert hass_storage["what_the_heat.heat_source"]["data"]["runner"]["resting"] is True
+    day = hass_storage["what_the_heat.heat_pump_log"]["data"]["day"]
+    assert (day["starts"], day["rests"]) == (1, 1)
+    assert hass_storage["what_the_heat.settings"]["data"]["longer_cycles"] is True
 
 
 async def test_the_page_gets_the_measurements(hass: HomeAssistant, hass_client, hass_client_no_auth, pump: Pump) -> None:
