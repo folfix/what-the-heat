@@ -422,6 +422,35 @@ async def test_a_valve_whose_integration_fails_does_not_stop_the_circuit(hass: H
     assert f"Command to {VALVE} failed: CloudError: cloud timeout" in caplog.text
 
 
+async def test_a_circuit_whose_devices_drop_off_reports_a_problem(hass: HomeAssistant, freezer, caplog) -> None:
+    from datetime import timedelta  # noqa: PLC0415
+
+    set_valve(hass)
+    await add_settings(hass)
+    circuit = await add_circuit(hass, [])
+    await tick(hass, circuit)
+    # A gateway that drops off the network takes the sensor and the valve with it.
+    hass.states.async_set(SUPPLY, "unavailable")
+    hass.states.async_set(VALVE, "unavailable")
+    await tick(hass, circuit)
+    for _ in range(2):
+        freezer.tick(timedelta(minutes=4))
+        await tick(hass, circuit)
+    assert hass.states.get("binary_sensor.basement_problem").state == "off"
+    freezer.tick(timedelta(minutes=4))
+    await tick(hass, circuit)
+    problem = hass.states.get("binary_sensor.basement_problem")
+    assert problem.state == "on"
+    assert problem.attributes["reasons"] == ["readings_missing"]
+    assert problem.attributes["unavailable"] == [SUPPLY, VALVE]
+    assert hass.states.get("sensor.basement_status").state == "no_readings"
+    assert f"Basement: unavailable: {SUPPLY}, {VALVE}" in caplog.text
+    set_valve(hass)
+    freezer.tick(timedelta(minutes=1))
+    await tick(hass, circuit)
+    assert hass.states.get("binary_sensor.basement_problem").state == "off"
+
+
 CIRCUIT_THERMOSTAT = "climate.basement_circuit"
 BOTH = {CONF_SETPOINT_ENTITY: CIRCUIT_THERMOSTAT, CONF_SWITCH_ENTITY: CIRCUIT_THERMOSTAT}
 

@@ -74,7 +74,7 @@ class ProblemSensor(ZoneEntity, BinarySensorEntity):
 
 
 class CircuitProblemSensor(CircuitEntity, BinarySensorEntity):
-    """On when the mixing valve does not take the setpoint."""
+    """On when the mixing valve does not take the setpoint, or a device of the circuit stays unavailable."""
 
     _attr_device_class = BinarySensorDeviceClass.PROBLEM
 
@@ -88,8 +88,9 @@ class CircuitProblemSensor(CircuitEntity, BinarySensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Return the current problems."""
-        return {"reasons": sorted(self.coordinator.data.step.problems)}
+        """Return the current problems, and the devices that give no reading."""
+        step = self.coordinator.data.step
+        return {"reasons": sorted(step.problems), "unavailable": list(step.missing)}
 
 
 class FireSensor(HouseEntity, BinarySensorEntity):

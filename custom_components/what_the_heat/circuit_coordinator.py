@@ -54,7 +54,7 @@ from .const import (
     is_room_entry,
 )
 from .coordinator import async_send_command, available_state, is_climate, merged_config, read_number
-from .core.circuit import NOT_FOLLOWING, CircuitConfig, CircuitRunner, CircuitStep, RoomDemand
+from .core.circuit import NOT_FOLLOWING, READINGS_MISSING, CircuitConfig, CircuitRunner, CircuitStep, RoomDemand
 from .core.runner import Mode
 from .core.zone import ZoneStatus
 from .settings import GlobalSettings
@@ -126,7 +126,7 @@ class CircuitCoordinator(DataUpdateCoordinator[CircuitData]):
         self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}")
         self.runner: CircuitRunner
         self._last_save_s = dt_util.utcnow().timestamp()
-        self._notified = False
+        self._notified: tuple[frozenset[str], tuple[str, ...]] = (frozenset(), ())
 
     async def async_load(self) -> None:
         """Restore the state saved before a restart."""
@@ -205,6 +205,14 @@ class CircuitCoordinator(DataUpdateCoordinator[CircuitData]):
             )
         return read_number(self.hass, self._setpoint_entity), _float(attributes.get("min")), _float(attributes.get("max"))
 
+    def _unavailable(self) -> tuple[str, ...]:
+        """Return the circuit's devices that give no reading now."""
+        entities = (self._supply_entity, self._setpoint_entity, self._switch_entity, self._opening_entity)
+        # One thermostat entity may stand for both the setpoint and the switch.
+        return tuple(
+            entity_id for entity_id in dict.fromkeys(entities) if entity_id and available_state(self.hass, entity_id) is None
+        )
+
     def _room_devices(self) -> tuple[str, ...]:
         registry = dr.async_get(self.hass)
         return tuple(
@@ -230,6 +238,7 @@ class CircuitCoordinator(DataUpdateCoordinator[CircuitData]):
             max_water=min(self._settings.max_water, MAX_WATER_TEMPERATURE),
             valve_opening=read_number(self.hass, self._opening_entity),
             reference=self._settings.heat_pump_reference,
+            unavailable=self._unavailable(),
         )
         LOGGER.debug(
             "%s: mode=%s status=%s supply=%s offset=%s water=%s actual=%s setpoint=%s highest=%s (%s) below=%s "
@@ -253,7 +262,7 @@ class CircuitCoordinator(DataUpdateCoordinator[CircuitData]):
             await self._async_write(step.command)
         if step.switch_command is not None:
             await self._async_switch(step.switch_command)
-        self._update_notification(NOT_FOLLOWING in step.problems)
+        self._update_notification(step)
         if now_s - self._last_save_s >= SAVE_INTERVAL_S:
             self._last_save_s = now_s
             self._store.async_delay_save(self.snapshot, 1)
@@ -279,18 +288,27 @@ class CircuitCoordinator(DataUpdateCoordinator[CircuitData]):
             service = SERVICE_TURN_ON if on else SERVICE_TURN_OFF
             await async_send_command(self.hass, entity_id.split(".", 1)[0], service, entity_id)
 
-    def _update_notification(self, not_following: bool) -> None:
-        if not_following == self._notified:
+    def _update_notification(self, step: CircuitStep) -> None:
+        notified = (step.problems, step.missing)
+        if notified == self._notified:
             return
-        self._notified = not_following
+        self._notified = notified
         notification_id = f"{DOMAIN}_{self.config_entry.entry_id}"
-        if not not_following:
+        if not step.problems:
             persistent_notification.async_dismiss(self.hass, notification_id)
             return
-        LOGGER.warning("%s does not take the setpoint", self._setpoint_entity)
+        lines = []
+        if NOT_FOLLOWING in step.problems:
+            LOGGER.warning("%s does not take the setpoint", self._setpoint_entity)
+            lines.append("The mixing valve is not taking the setpoint, or the circuit is not switching.")
+        if READINGS_MISSING in step.problems:
+            LOGGER.warning("%s: unavailable: %s", self.config_entry.title, ", ".join(step.missing))
+            lines.append(
+                f"No readings from {', '.join(step.missing)}. The mixing valve keeps the setpoint it was last given."
+            )
         persistent_notification.async_create(
             self.hass,
-            "The mixing valve is not taking the setpoint, or the circuit is not switching.",
+            "\n".join(lines),
             title=f"What the Heat: {self.config_entry.title}",
             notification_id=notification_id,
         )

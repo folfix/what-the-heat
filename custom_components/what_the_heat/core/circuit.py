@@ -11,7 +11,8 @@ a configured value and is learned while the valve stands fully open and the heat
 steadily, when the water reaching the valve is the water the heat pump makes.
 The rooms on it get the water the
 circuit measures, which scales their open time. While no room on it heats, the circuit is
-switched off, so that its pump does not run against closed loops.
+switched off, so that its pump does not run against closed loops. A device of the circuit that
+stays unavailable, such as a gateway that dropped off the network, is reported as a problem.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from .runner import Mode
 from .smoothing import ExponentialFilter
 
 NOT_FOLLOWING = "not_following"
+READINGS_MISSING = "readings_missing"
 _TOLERANCE = 0.05
 
 
@@ -86,6 +88,9 @@ class CircuitConfig:
     full_open: float = 99.0
     full_open_after_s: float = 10 * 60.0
     learn_time_s: float = 6 * 3600.0
+    # A device of the circuit unavailable for this long is reported, so that a gateway that
+    # dropped off does not go unnoticed. Short drops, such as a restart, are not.
+    missing_after_s: float = 10 * 60.0
 
 
 class CircuitStatus(Enum):
@@ -121,6 +126,8 @@ class CircuitStep:
     learned_s: float = 0.0  # how long the correction has learned since its start value
     # A room that decides the water falls behind its target with its valve open.
     wants_more: bool = False
+    # The devices of the circuit that have been unavailable for too long.
+    missing: tuple[str, ...] = ()
 
     @property
     def need(self) -> float | None:
@@ -178,6 +185,7 @@ class CircuitRunner:
         self._switch_sent: bool | None = None
         self._switch_sent_s = 0.0
         self._switch_failures = 0
+        self._missing_since_s: float | None = None
 
     @property
     def mode(self) -> Mode:
@@ -299,6 +307,7 @@ class CircuitRunner:
         max_water: float | None = None,
         valve_opening: float | None = None,
         reference: float | None = None,
+        unavailable: tuple[str, ...] = (),
     ) -> CircuitStep:
         """Advance by one step.
 
@@ -312,7 +321,8 @@ class CircuitRunner:
         `supply`, `actual` and the device limits are by the valve's own reading, and
         `max_water` is the highest allowed real water temperature. `valve_opening` is the
         valve's opening in percent, and `reference` the heat pump's water while it runs
-        steadily, None otherwise; together they teach the correction.
+        steadily, None otherwise; together they teach the correction. `unavailable` names
+        the circuit's devices that give no reading now.
         """
         config = self._config
         dt_s = 0.0 if self._last_step_s is None else max(0.0, now_s - self._last_step_s)
@@ -367,14 +377,22 @@ class CircuitRunner:
         if self._acting is not Mode.OBSERVE and switch_on is not None:
             # Hand back leaves the circuit switched on, as it is without this integration.
             switch_command = self._switch(now_s, switch_on, wants_on or self._acting is Mode.HANDBACK)
+        if not unavailable:
+            self._missing_since_s = None
+        elif self._missing_since_s is None:
+            self._missing_since_s = now_s
+        missing = self._missing_since_s is not None and now_s - self._missing_since_s >= config.missing_after_s
         if switch_on is False:
             status = CircuitStatus.SWITCHED_OFF
-        elif not fresh:
+        elif not fresh or missing:
             status = CircuitStatus.NO_READINGS
         else:
             status = CircuitStatus.BELOW_SETPOINT if below else CircuitStatus.NORMAL
-        failing = max(self._failures, self._switch_failures) >= config.alert_after
-        problems = frozenset({NOT_FOLLOWING}) if failing else frozenset()
+        problems: set[str] = set()
+        if max(self._failures, self._switch_failures) >= config.alert_after:
+            problems.add(NOT_FOLLOWING)
+        if missing:
+            problems.add(READINGS_MISSING)
         return CircuitStep(
             self._acting,
             status,
@@ -385,7 +403,7 @@ class CircuitRunner:
             highest,
             neediest,
             command,
-            problems,
+            frozenset(problems),
             self._writes,
             switch_command,
             wants_on,
@@ -395,6 +413,7 @@ class CircuitRunner:
             learning,
             self._learned_s,
             wants_more and switch_on is not False,
+            tuple(unavailable) if missing else (),
         )
 
     def _wants_on(self, heating: list[bool | None], step_s: float, switch_on: bool | None) -> bool:

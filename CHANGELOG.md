@@ -2,6 +2,11 @@
 
 Each version is also a GitHub release with the same notes, which Home Assistant shows when it offers the update.
 
+## 0.24.3
+
+- **A circuit that loses its devices now raises a problem.** When the mixing valve's sensor, setpoint or switch stays unavailable for 10 minutes, for example because the TECH gateway dropped off the network, the circuit's status shows **No readings**, its **Problem** sensor turns on and names the devices, and Home Assistant shows a notification, which also reaches the phone. Until now the circuit went on showing normal. Shorter drops, such as a restart of the gateway, are not reported. The mixing valve keeps the setpoint it was last given.
+- The page shows the reason for a circuit's problem instead of always saying the valve does not take its setpoint.
+
 ## 0.24.2
 
 - **A rest of the heat pump goes on when the circuits come back.** When every circuit had been off for a while, the heat pump started as soon as one of them needed heat, although the buffer was still warm. With longer cycles on it now uses the warm water first.

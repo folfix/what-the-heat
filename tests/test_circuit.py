@@ -2,6 +2,7 @@ import unittest
 
 from custom_components.what_the_heat.core.circuit import (
     NOT_FOLLOWING,
+    READINGS_MISSING,
     CircuitConfig,
     CircuitRunner,
     CircuitStatus,
@@ -235,6 +236,41 @@ class CircuitTest(unittest.TestCase):
         self.assertIn(NOT_FOLLOWING, step.problems)
         step = circuit.step(HOUR, [], 35.0, 35.0)
         self.assertFalse(step.problems)
+
+    def test_a_device_unavailable_for_ten_minutes_is_reported(self) -> None:
+        gateway = ("sensor.supply", "climate.valve")
+        circuit = CircuitRunner()
+        circuit.step(0.0, [FINE], 31.0, 32.0)
+        step = circuit.step(MINUTE, [FINE], None, None, unavailable=gateway)
+        self.assertFalse(step.problems)
+        self.assertEqual(step.status, CircuitStatus.NORMAL)
+        step = circuit.step(10 * MINUTE, [FINE], None, None, unavailable=gateway)
+        self.assertFalse(step.problems)
+        step = circuit.step(11 * MINUTE, [FINE], None, None, unavailable=gateway)
+        self.assertEqual(step.problems, frozenset({READINGS_MISSING}))
+        self.assertEqual(step.missing, gateway)
+        self.assertEqual(step.status, CircuitStatus.NO_READINGS)
+        # The valve keeps its setpoint, and nothing is written while it cannot be reached.
+        self.assertIsNone(step.command)
+        step = circuit.step(12 * MINUTE, [FINE], 31.0, 32.0)
+        self.assertFalse(step.problems)
+        self.assertEqual(step.missing, ())
+        self.assertEqual(step.status, CircuitStatus.NORMAL)
+
+    def test_a_short_drop_is_not_reported(self) -> None:
+        circuit = CircuitRunner()
+        for minute in range(60):
+            # A restart every quarter of an hour, unavailable for five minutes each time.
+            unavailable = ("sensor.supply",) if minute % 15 < 5 else ()
+            step = circuit.step(minute * MINUTE, [FINE], None if unavailable else 31.0, 32.0, unavailable=unavailable)
+            self.assertFalse(step.problems)
+
+    def test_an_unavailable_device_is_reported_in_observe_mode_too(self) -> None:
+        circuit = CircuitRunner(mode=Mode.OBSERVE)
+        circuit.step(0.0, [FINE], None, 32.0, unavailable=("sensor.opening",))
+        step = circuit.step(10 * MINUTE, [FINE], 31.0, 32.0, unavailable=("sensor.opening",))
+        self.assertIn(READINGS_MISSING, step.problems)
+        self.assertEqual(step.missing, ("sensor.opening",))
 
     def test_the_setpoint_survives_a_restart(self) -> None:
         circuit = CircuitRunner()

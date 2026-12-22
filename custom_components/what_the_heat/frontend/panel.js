@@ -16,6 +16,10 @@
     thermostat_cannot_heat: "The thermostat cannot heat. Check its summer mode.",
     readings_missing: "Room temperature readings are missing.",
   };
+  const CIRCUIT_REASONS = {
+    not_following: "The mixing valve is not taking the setpoint, or the circuit is not switching.",
+    readings_missing: "No readings from the mixing valve or its sensor.",
+  };
   const CIRCUIT_MODE_NOTES = {
     observe: "Observe mode: calculating only. Nothing is written to the mixing valve.",
     handback: "Hand back mode: the mixing valve keeps its own setpoint.",
@@ -454,7 +458,15 @@
       const chip = CIRCUIT_STATUS[status] || ["", "–"];
       const setpoint = this._state(circuit, "circuit_setpoint");
       const attributes = setpoint ? setpoint.attributes : {};
-      const problem = (this._state(circuit, "circuit_problem") || {}).state === "on";
+      const problemState = this._state(circuit, "circuit_problem");
+      const problem = (problemState || {}).state === "on";
+      const problemAttributes = problem ? problemState.attributes : {};
+      const unavailable = problemAttributes.unavailable || [];
+      const circuitReasons = (problemAttributes.reasons || []).map((reason) =>
+        reason === "readings_missing" && unavailable.length
+          ? `No readings from ${unavailable.join(", ")}.`
+          : CIRCUIT_REASONS[reason] || reason,
+      );
       const asked = this._number(circuit, "circuit_setpoint");
       const water = this._number(circuit, "circuit_water", 1);
       const valve = attributes.valve_setpoint;
@@ -475,7 +487,7 @@
             ${this._figure(water === null ? "–" : `${water} °C`, correction ? `Water into the floors, sensor ${correction > 0 ? "+" : ""}${this._format(correction, 1)} K` : "Water into the floors")}
             ${this._figure(neediest ? `${this._format(attributes.highest_duty, 0)}%` : "–", neediest ? `Valve opening, ${escapeHtml(neediest)}` : "Neediest room")}
           </div>
-          ${problem ? `<p class="problems" role="alert">The mixing valve is not taking the setpoint.</p>` : ""}
+          ${problem ? `<p class="problems" role="alert">${(circuitReasons.length ? circuitReasons : [CIRCUIT_REASONS.not_following]).map(escapeHtml).join("<br>")}</p>` : ""}
           ${CIRCUIT_MODE_NOTES[mode] ? `<p class="note">${CIRCUIT_MODE_NOTES[mode]}</p>` : ""}
           <div class="foot"><span>Writes ${this._number(circuit, "circuit_writes") ?? "–"}</span><a href="/config/devices/device/${encodeURIComponent(circuit.id)}">Details</a></div>
         </div>`;
