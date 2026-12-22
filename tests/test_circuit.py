@@ -257,6 +257,50 @@ class CircuitTest(unittest.TestCase):
         self.assertEqual(step.missing, ())
         self.assertEqual(step.status, CircuitStatus.NORMAL)
 
+    def test_a_silent_sensor_of_a_switched_off_circuit_is_not_reported(self) -> None:
+        # A controller may measure no water for a circuit that is off.
+        circuit = CircuitRunner()
+        sensor = ("sensor.supply",)
+        circuit.step(0.0, [FINE], 31.0, 32.0, switch_on=True)
+        # The reading may go a minute before the circuit shows as off.
+        circuit.step(MINUTE, [FINE], None, 32.0, switch_on=True, silent=sensor)
+        for minute in range(2, 60):
+            step = circuit.step(minute * MINUTE, [], None, 32.0, heating=[False], switch_on=False, silent=sensor)
+            self.assertFalse(step.problems)
+            self.assertEqual(step.missing, ())
+            self.assertEqual(step.status, CircuitStatus.SWITCHED_OFF)
+        step = circuit.step(60 * MINUTE, [FINE], 31.0, 32.0, switch_on=True)
+        self.assertFalse(step.problems)
+        self.assertEqual(step.status, CircuitStatus.NORMAL)
+
+    def test_a_sensor_gone_for_good_is_reported_although_the_circuit_runs_briefly(self) -> None:
+        circuit = CircuitRunner()
+        sensor = ("sensor.supply",)
+        circuit.step(0.0, [FINE], 31.0, 32.0, switch_on=True)
+        reported = []
+        for minute in range(1, 61):
+            # Six minutes on, then nine off, never long enough at once.
+            step = circuit.step(minute * MINUTE, [FINE], None, 32.0, switch_on=minute % 15 < 6, silent=sensor)
+            if READINGS_MISSING in step.problems:
+                reported.append(minute)
+                self.assertEqual(step.missing, sensor)
+        self.assertGreater(reported[0], 15)
+        self.assertLess(reported[0], 45)
+        # Once reported, it stays so while the circuit is off, until the reading is back.
+        self.assertEqual(reported, list(range(reported[0], 61)))
+        step = circuit.step(61 * MINUTE, [FINE], 31.0, 32.0, switch_on=True)
+        self.assertNotIn(READINGS_MISSING, step.problems)
+
+    def test_a_gateway_dropping_off_is_reported_for_a_switched_off_circuit(self) -> None:
+        circuit = CircuitRunner()
+        circuit.step(0.0, [], None, 32.0, switch_on=False, silent=("sensor.supply",))
+        for minute in range(1, 11):
+            step = circuit.step(minute * MINUTE, [], None, None, unavailable=("climate.valve",), silent=("sensor.supply",))
+            self.assertFalse(step.problems)
+        step = circuit.step(11 * MINUTE, [], None, None, unavailable=("climate.valve",), silent=("sensor.supply",))
+        self.assertEqual(step.problems, frozenset({READINGS_MISSING}))
+        self.assertEqual(step.missing, ("sensor.supply", "climate.valve"))
+
     def test_a_short_drop_is_not_reported(self) -> None:
         circuit = CircuitRunner()
         for minute in range(60):

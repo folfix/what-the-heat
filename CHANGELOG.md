@@ -2,6 +2,10 @@
 
 Each version is also a GitHub release with the same notes, which Home Assistant shows when it offers the update.
 
+## 0.24.4
+
+- **No more false alarms from a circuit that is switched off.** The TECH i-3 gives no supply temperature for a circuit that is off, so 0.24.3 reported missing readings whenever a circuit stayed off for more than 10 minutes. The supply sensor and the valve opening now count only while the circuit runs. A gateway that drops off the network is still reported at any time, and so is a sensor that gives nothing for 10 minutes while the circuit runs.
+
 ## 0.24.3
 
 - **A circuit that loses its devices now raises a problem.** When the mixing valve's sensor, setpoint or switch stays unavailable for 10 minutes, for example because the TECH gateway dropped off the network, the circuit's status shows **No readings**, its **Problem** sensor turns on and names the devices, and Home Assistant shows a notification, which also reaches the phone. Until now the circuit went on showing normal. Shorter drops, such as a restart of the gateway, are not reported. The mixing valve keeps the setpoint it was last given.

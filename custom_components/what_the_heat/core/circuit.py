@@ -13,6 +13,7 @@ The rooms on it get the water the
 circuit measures, which scales their open time. While no room on it heats, the circuit is
 switched off, so that its pump does not run against closed loops. A device of the circuit that
 stays unavailable, such as a gateway that dropped off the network, is reported as a problem.
+A circuit that is switched off may give no readings, since some controllers measure no water then.
 """
 
 from __future__ import annotations
@@ -308,6 +309,7 @@ class CircuitRunner:
         valve_opening: float | None = None,
         reference: float | None = None,
         unavailable: tuple[str, ...] = (),
+        silent: tuple[str, ...] = (),
     ) -> CircuitStep:
         """Advance by one step.
 
@@ -322,7 +324,8 @@ class CircuitRunner:
         `max_water` is the highest allowed real water temperature. `valve_opening` is the
         valve's opening in percent, and `reference` the heat pump's water while it runs
         steadily, None otherwise; together they teach the correction. `unavailable` names
-        the circuit's devices that give no reading now.
+        the circuit's valve and switch if they cannot be reached now, and `silent` its
+        sensors that give no reading, which is normal while the circuit is switched off.
         """
         config = self._config
         dt_s = 0.0 if self._last_step_s is None else max(0.0, now_s - self._last_step_s)
@@ -377,10 +380,15 @@ class CircuitRunner:
         if self._acting is not Mode.OBSERVE and switch_on is not None:
             # Hand back leaves the circuit switched on, as it is without this integration.
             switch_command = self._switch(now_s, switch_on, wants_on or self._acting is Mode.HANDBACK)
-        if not unavailable:
+        if unavailable or (silent and switch_on is not False):
+            if self._missing_since_s is None:
+                self._missing_since_s = now_s
+        elif not silent:
             self._missing_since_s = None
-        elif self._missing_since_s is None:
-            self._missing_since_s = now_s
+        elif self._missing_since_s is not None:
+            # Off, a silent sensor proves nothing, so the time stands still until the circuit runs
+            # again. A sensor that is really gone is then reported even if the circuit runs briefly.
+            self._missing_since_s += dt_s
         missing = self._missing_since_s is not None and now_s - self._missing_since_s >= config.missing_after_s
         if switch_on is False:
             status = CircuitStatus.SWITCHED_OFF
@@ -413,7 +421,7 @@ class CircuitRunner:
             learning,
             self._learned_s,
             wants_more and switch_on is not False,
-            tuple(unavailable) if missing else (),
+            (*silent, *unavailable) if missing else (),
         )
 
     def _wants_on(self, heating: list[bool | None], step_s: float, switch_on: bool | None) -> bool:

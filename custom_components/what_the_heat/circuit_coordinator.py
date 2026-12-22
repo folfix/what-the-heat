@@ -205,10 +205,8 @@ class CircuitCoordinator(DataUpdateCoordinator[CircuitData]):
             )
         return read_number(self.hass, self._setpoint_entity), _float(attributes.get("min")), _float(attributes.get("max"))
 
-    def _unavailable(self) -> tuple[str, ...]:
-        """Return the circuit's devices that give no reading now."""
-        entities = (self._supply_entity, self._setpoint_entity, self._switch_entity, self._opening_entity)
-        # One thermostat entity may stand for both the setpoint and the switch.
+    def _without_state(self, *entities: str | None) -> tuple[str, ...]:
+        """Return which of the entities give no reading now, each once."""
         return tuple(
             entity_id for entity_id in dict.fromkeys(entities) if entity_id and available_state(self.hass, entity_id) is None
         )
@@ -238,7 +236,9 @@ class CircuitCoordinator(DataUpdateCoordinator[CircuitData]):
             max_water=min(self._settings.max_water, MAX_WATER_TEMPERATURE),
             valve_opening=read_number(self.hass, self._opening_entity),
             reference=self._settings.heat_pump_reference,
-            unavailable=self._unavailable(),
+            # One thermostat entity may stand for both the setpoint and the switch.
+            unavailable=self._without_state(self._setpoint_entity, self._switch_entity),
+            silent=self._without_state(self._supply_entity, self._opening_entity),
         )
         LOGGER.debug(
             "%s: mode=%s status=%s supply=%s offset=%s water=%s actual=%s setpoint=%s highest=%s (%s) below=%s "

@@ -422,6 +422,33 @@ async def test_a_valve_whose_integration_fails_does_not_stop_the_circuit(hass: H
     assert f"Command to {VALVE} failed: CloudError: cloud timeout" in caplog.text
 
 
+async def test_a_switched_off_circuit_may_give_no_supply_temperature(hass: HomeAssistant, freezer, switch_calls) -> None:
+    from datetime import timedelta  # noqa: PLC0415
+
+    set_valve(hass)
+    await add_settings(hass)
+    # The controller shows no supply temperature while the circuit is off.
+    hass.states.async_set(SWITCH, "off")
+    hass.states.async_set(SUPPLY, "unknown")
+    circuit = await add_circuit(hass, [], **{"switch_entity": SWITCH})
+    for _ in range(4):
+        await tick(hass, circuit)
+        freezer.tick(timedelta(minutes=4))
+    await tick(hass, circuit)
+    assert "readings_missing" not in hass.states.get("binary_sensor.basement_problem").attributes["reasons"]
+    assert hass.states.get("sensor.basement_status").state == "switched_off"
+    # A gateway that drops off takes the switch with it, and that is reported.
+    for entity_id in (SUPPLY, VALVE, SWITCH):
+        hass.states.async_set(entity_id, "unavailable")
+    for _ in range(4):
+        await tick(hass, circuit)
+        freezer.tick(timedelta(minutes=4))
+    await tick(hass, circuit)
+    problem = hass.states.get("binary_sensor.basement_problem")
+    assert "readings_missing" in problem.attributes["reasons"]
+    assert problem.attributes["unavailable"] == [SUPPLY, VALVE, SWITCH]
+
+
 async def test_a_circuit_whose_devices_drop_off_reports_a_problem(hass: HomeAssistant, freezer, caplog) -> None:
     from datetime import timedelta  # noqa: PLC0415
 
