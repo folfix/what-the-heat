@@ -277,6 +277,8 @@ def _heat_pump_attributes(data: HouseData) -> dict[str, Any]:
         "heat_pump_setpoint": None if reading is None else reading.target,
         "full_target": None if step is None else step.full_target,
         "resting": None if step is None else step.resting,
+        "lifting": None if step is None else step.lifting,
+        "learned_swing": None if step is None else step.swing,
         "compressor": data.compressor,
     }
 

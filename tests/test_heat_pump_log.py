@@ -147,6 +147,19 @@ class HeatPumpLogTest(unittest.TestCase):
         self.assertFalse(copy.is_empty)
         self.assertTrue(HeatPumpLog().is_empty)
 
+    def test_other_rules_of_longer_cycles_leave_the_comparison(self) -> None:
+        self.pump.cycles(60, 5, 5)
+        self.pump.cycles(60, 30, 30, longer=True)
+        stored = self.log.snapshot()
+        self.assertIsNotNone(HeatPumpLog(stored).comparison()["saved_pct"])
+        # Saved by a version that had no number for its rules yet.
+        del stored["longer_rules"]
+        log = HeatPumpLog(stored)
+        [row] = log.comparison()["rows"]
+        self.assertIsNotNone(row["own"])
+        self.assertIsNone(row["longer"])
+        self.assertEqual(log.days, HeatPumpLog(self.log.snapshot()).days)
+
     def test_samples_cover_one_day(self) -> None:
         self.pump.minutes(26 * 60, False, asked=36.0, water=35.04)
         samples = self.log.samples

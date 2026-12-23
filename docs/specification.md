@@ -253,19 +253,22 @@ The demand flows upwards, each link slower than the one below: the rooms set the
 
 **Longer cycles.** A switch of its own, off by default, on the shared settings' device and on the sidebar page's Heat pump tab (owner decision, 2026-12-21). It changes only the heat pump's target, so the rooms and the circuits work the same with it on or off.
 
-- Why: this heat pump stops once its water is 1 K above its target, and starts again 3.6 minutes later if the water coming back to it from the buffer is below the target (525 of 534 stops on 18-20 December). At +7 to +13 °C the house needs 2-2.5 kW and the heat pump makes at least 3.8 kW, so it started 83-117 times a day and ran 4.7 minutes at a time. The first minutes of a run make little heat: runs of 5 minutes or less gave a COP of 2.9, those of 15-30 minutes 3.9, although the latter came at a higher load. In frost it runs for hours, and there is nothing to gain.
-- How: once the compressor has stopped with its water warm enough, the heat pump is asked for water 5 K cooler than the circuits need, the band, which is a shared setting of 2-8 K. It rests until its own water falls below that, and starts by itself. As soon as it runs, it is asked for the full temperature again. The heat pump keeps its own logic and protections, and only ever gets a target between its lowest and the highest allowed water, so a target left behind by a crash is safe to stay: the buffer is then just a little cooler.
-- The rooms come first: a rest does not begin, and a running one ends, while a circuit is short of its water for 30 minutes or a room that decides its circuit's water is at 95% opening and at least 0.2 K below its target. Rooms set not to raise the water do not count here either.
-- No rest while the heat pump heats hot water, defrosts or waits for the fire, nor in observe or hand back mode. While every circuit is off the heat pump waits at its lowest as usual, and once one comes back the rest goes on, so that a buffer still warm is used before the heat pump starts. A rest also goes on after a restart of Home Assistant. Without the compressor's state for 5 minutes a rest ends, and so does one in which the water falls 1.5 K below the lowered target without the heat pump starting.
-- During a rest neither the margin nor any sensor correction is learned: the heat pump's water is then only what comes back from the buffer.
+- Why: this heat pump stops once its water is 1 K above its target, and starts again 3.6 minutes later if the water coming back to it from the buffer is below the target (525 of 534 stops on 18-20 December). At +7 to +13 °C the house needs 2-2.5 kW and the heat pump makes at least 3.8 kW, so it started 83-117 times a day and ran 4.7 minutes at a time. The first minutes of a run make little heat: runs of 5 minutes or less gave a COP of 2.9, those of 15-30 minutes 3.9, although the latter came at a higher load. Over 699 undisturbed cycles from 3 to 23 December, corrected for the outdoor and the water temperature, runs of 14-45 minutes made about 25% more heat from the same electricity than those under 5 minutes. Each start costs some 0.15 kWh of heat, and each kelvin of warmer water about 3% more electricity. In frost it runs for hours, and there is nothing to gain.
+- How: once the compressor has stopped with its water warm enough, the heat pump is asked for water 5 K cooler than the circuits need, the band, which is a shared setting of 2-8 K. It rests until its own water falls below that, and starts by itself. As soon as it runs, it is asked for the full temperature again.
+- A run warms the water by at least the swing, counted from the water it started with. After a rest of 5 K that is about the full temperature anyway. After a shorter one it is more: once the water has reached the full temperature, the heat pump is asked for up to 6 K above it, never above the highest allowed water. Without this it stopped after its shortest run whenever the buffer was still warm: on 23 December it was asked for 27-30 °C with 27-30 °C coming back to it, and ran 28 times for 4.7 minutes, at a COP of 2.8. The lift waits for the water to get there, because a heat pump that is behind, as in frost, would only work harder.
+- The swing is learned from the runs (owner request, 2026-12-23): 1 K more after a run under 15 minutes, 0.5 K less after one over 35 minutes, between 2 and 8 K, starting from 4 K. In between, a longer run saves about as much on starts as its warmer water costs. The length of the runs is a better teacher than their COP, which moves more with the weather and the counters' steps than with the swing. Runs with hot water or a defrost in them, those seen only in part and those cut short by the highest allowed water teach nothing. What was learned survives restarts.
+- The heat pump keeps its own logic and protections, and only ever gets a target between its lowest and the highest allowed water, so a target left behind by a crash is safe to stay: the buffer is then just a little cooler or warmer.
+- The rooms come first: the water may not fall below what the circuits need, with the margin, while a circuit is short of its water for 30 minutes or a room that decides its circuit's water is at 95% opening and at least 0.2 K below its target. Rooms set not to raise the water do not count here either. The heat pump then starts when it would on its own, and only its runs are longer. Until 0.24 the rests were given up altogether then, which brought the short runs back for as long as a room was behind: 29 times on the morning of 23 December.
+- No rest while the heat pump waits for the fire, nor in observe or hand back mode. A rest and a run go on after hot water or a defrost. Until 0.24 hot water ended a rest, and a needless start followed it. While every circuit is off the heat pump waits at its lowest as usual, and once one comes back the rest goes on, so that a buffer still warm is used before the heat pump starts. A rest also goes on after a restart of Home Assistant. Without the compressor's state for 5 minutes a rest ends, and so does one in which the water falls 1.5 K below the lowered target without the heat pump starting.
+- During a rest no sensor correction is learned: the heat pump's water is then only what comes back from the buffer. The margin is not learned either while the water may fall below the need.
 - It needs an entity that says whether the compressor runs: an on/off sensor or its speed. The speed is better here, since the gateway's on/off flag follows it by up to two minutes. The integration reacts to its change at once, not at the next minute: the heat pump's shortest run is under 5 minutes, and the full target must be back by then.
 
 **Measuring the heat pump.** With the compressor and the heat pump's own counters of electricity and heat in the shared settings, the integration keeps a log of each run, each day and each outdoor temperature: starts, run times, electricity, heat and the COP (owner request, 2026-12-21: metrics that show what the change really does).
 
 - Hot water is kept apart, by the three-way valve. The COP of the house includes the standby use and the defrosts.
-- The COP depends mostly on the weather, so longer cycles are compared with the heat pump's own control only within the same 2 °C of outdoor temperature, and only once each has 6 hours there. The first hour after a change counts for neither. Time with longer cycles on counts as such even when the rests were given up, so the figure shows what the switch does, not what its best hours do.
+- The COP depends mostly on the weather, so longer cycles are compared with the heat pump's own control only within the same 2 °C of outdoor temperature, and only once each has 6 hours there. The first hour after a change counts for neither. Time with longer cycles on counts as such even when the rests were kept short, so the figure shows what the switch does, not what its best hours do.
 - The days before are measured from the recorder at the first start, so the comparison has the heat pump's own control in it from the beginning.
-- The two are not quite equal otherwise: a cooler buffer may let a circuit ask for warmer water, so each row also holds the mean target. The heat pump's heat counter leaves defrosts out and reads some 7-10% high in frost, equally for both.
+- The two are not quite equal otherwise: a cooler buffer may let a circuit ask for warmer water, so each row also holds the mean target. Longer cycles measured by other rules than today's leave the comparison (since 0.25, whose rules differ a lot), while the days keep them. The heat pump's heat counter leaves defrosts out and reads some 7-10% high in frost, equally for both.
 
 **Control switch.** One switch for the whole integration, on the shared settings' device and on the sidebar page, for when anything goes wrong (owner decision, 2026-12-02). Switching it off hands everything back once: the thermostats get their targets in custom mode, the circuits are switched on and the heat pump goes back to auto. After that nothing is written or watched, so anything may be changed by hand, and the rooms only calculate, as in observe mode. Every room, circuit and the heat source keeps its own mode and what it learned, and takes over again when the switch is turned on. The switch survives restarts.
 
@@ -374,7 +377,8 @@ docs/
 | Heat pump water | Highest circuit setpoint plus a margin of 3 K at first, 1-8 K, up 1 K after 30 min of a short circuit while the heat pump is within 1 K of its target, down 0.5 K after 1 h without one, nothing learned during hot water and defrosts and 30 min after, tenths of a degree, never above the highest allowed, 40 °C at most | owner (limit, tenths), this project |
 | Fire takes over | Buffer top 1 K above the need; back below the need; again after 1 h at the earliest | this project, unverified |
 | Heat pump handed back | After 30 min without a circuit, in hand back mode and on unload, to auto | owner |
-| Longer cycles | Target 5 K lower from the compressor's stop to its start (2-8 K, shared setting); after a run of at least 2 min whose water was within 0.5 K of the target in its last 5 min | simulation (8.12) |
+| Longer cycles | Target 5 K lower from the compressor's stop to its start (2-8 K, shared setting); after a run of at least 2 min whose water was within 0.5 K of the target in its last 5 min. No lower than the need while a room is short of heat | simulation (8.12) |
+| Longer runs | The water up by 4 K from the start of the run (learned, 2-8 K), at most 6 K above the need and never above the highest allowed; aims at runs of 15-35 min | measured runs, simulation (8.12) |
 | Longer cycles compared | Outdoor temperature in steps of 2 °C, at least 6 h of each kind, the first hour after a change left out | this project |
 | Heat pump idle | Lowest temperature after 15 min with every circuit switched off | owner, this project |
 | Circuit switch | Off as soon as no room heats or is about to open, on as soon as one does; the water from before is kept while off and 10 min after | owner |
@@ -567,21 +571,26 @@ Run it with `python -m tests.simulation.circuit`. Four assumed room types share 
 
 ### 8.12 Longer heat pump cycles
 
-Run it with `python -m tests.simulation.heat_pump`. Six assumed rooms on two circuits draw their water through mixing valves from a layered 660 l buffer, connected as in this house, and an assumed heat pump follows the rules measured on the real one. The rooms, the circuits and the heat source run the integration's own code. 9 days, of which the last 5 are measured. With its own control the simulated heat pump starts 114 times a day for 5 minutes in mild weather, as the real one does.
+Run it with `python -m tests.simulation.heat_pump`. Six assumed rooms on two circuits draw their water through mixing valves from a layered 660 l buffer, connected as in this house, and an assumed heat pump follows the rules measured on the real one. The rooms, the circuits and the heat source run the integration's own code. 9 days, of which the last 5 are measured. It heats hot water four times a day, and while it stands still its water pump runs for a minute in every seven, as the real one does. With its own control it starts 94-116 times a day for 5 minutes in mild weather.
 
-| Weather | Band | Starts a day | Median run | COP | Electricity | Within ±0.3 °C | RMS deviation |
+In the second house the floors need cooler water, and a room says it falls behind for eight hours a day, as on 23 December.
+
+| Weather | Control | Starts a day | Median run | COP | Electricity | Within ±0.3 °C | RMS deviation |
 |---|---|---|---|---|---|---|---|
-| Mild, 8 °C | own control | 114 | 5 min | 2.77 | | 100% | 0.046 °C |
-| | 3 K | 48 | 19 min | 3.14 | -12% | 100% | 0.047 °C |
-| | 4 K | 33 | 19 min | 3.18 | -13% | 100% | 0.047 °C |
-| | 5 K | 17 | 49 min | 3.34 | -17% | 100% | 0.045 °C |
-| | 6 K | 16 | 48 min | 3.35 | -18% | 100% | 0.057 °C |
-| Cool, 2 °C | own control | 55 | 20 min | 2.77 | | 100% | 0.064 °C |
-| | 5 K | 14 | 64 min | 2.95 | -6% | 100% | 0.063 °C |
-| Frost, -8 °C | own control | 0 | runs on | 2.40 | | 86% | 0.336 °C |
-| | 5 K | 0 | runs on | 2.40 | 0% | 86% | 0.336 °C |
+| Mild, 8 °C | own | 94 | 5 min | 2.92 | | 100% | 0.053 °C |
+| | longer cycles, 5 K | 31 | 20 min | 3.35 | -13% | 100% | 0.048 °C |
+| Mild, a room behind | own | 116 | 5 min | 2.92 | | 100% | 0.041 °C |
+| | longer cycles, 5 K | 27 | 26 min | 3.55 | -18% | 100% | 0.040 °C |
+| 4 °C, 6 K up and down, a room behind | own | 82 | 5 min | 2.97 | | 99% | 0.068 °C |
+| | longer cycles, 5 K | 25 | 31 min | 3.31 | -10% | 100% | 0.067 °C |
+| Cool, 2 °C, a room behind | own | 74 | 10 min | 2.98 | | 100% | 0.051 °C |
+| | longer cycles, 5 K | 24 | 37 min | 3.33 | -10% | 100% | 0.051 °C |
+| Frost, -8 °C | own | 4 | runs on | 2.42 | | 83% | 0.677 °C |
+| | longer cycles, 5 K | 4 | runs on | 2.41 | 0% | 83% | 0.619 °C |
 
-- Over six more combinations of load, weather and buffer layers, 5 K always saved more than 4 K, by 1 to 5 points, and 6-7 K at most 3 points more, while the deviation grew by up to 0.018 °C. So 5 K is the default.
+- The rules of 0.24, which gave the rests up while a room was behind and had no swing, saved 12% instead of 18% in mild weather with a room behind. Over 15 combinations of weather, load, floors and rooms they saved 10.4% on average, and the learned swing 11.7%. In three of the 15 it saved up to 1 point less than the old rules.
+- The result hardly depends on the limits of the learning: seven sets, from 12-25 to 20-45 minutes, saved 11.5-11.7% on average. A fixed swing did as well in some of the cases and up to 4 points worse in others.
+- For the band, 3 to 6 K are within 4 points of each other. The default stays at 5 K.
 - The rooms do not notice: the open time is counted by the heat delivered, which makes up for the cooler water within the hour. With 4 K and more, a circuit sometimes asks for 1 K warmer water, which is in the figures.
 - What it saves depends on the assumed heat pump, above all on how little heat the first minutes make. The log above is there to measure it in the house.
 
@@ -647,7 +656,7 @@ All based on what can be measured: air temperature and valve state.
 | The circuits and the rooms fight each other | The circuit moves by 1 K at most hourly, and only on sustained demand. Simulated in 8.11. Each circuit has an observe mode. |
 | A cloud service keeps a bad value: eModul or SmartThings | Every value written stays within the limits and under the highest allowed water temperature. The rooms use measured water, so a valve that did not move does not mislead them. |
 | A device's integration fails a command, or raises an error of its own | Every failure is logged as a warning, whatever the integration raises, and the step goes on, so its entities stay available. The next steps see that the device did not change and send the command again. |
-| Home Assistant fails during a rest of the heat pump | The lowered target is at most the band below what the circuits need, and the heat pump goes on by itself. |
+| Home Assistant fails during a rest of the heat pump | The target left behind is at most the band below what the circuits need, or 6 K above it and never above the highest allowed water. The heat pump goes on by itself, and the mixing valves keep the circuits at their own temperature. |
 | The heat pump stays in heat mode after Home Assistant fails | Its last water temperature is within the limits. It goes back to auto on every orderly stop. |
 | The fire hold makes the compressor start and stop | It takes over only with the buffer 1 K above the need, gives back below the need, and waits an hour before taking over again. Not yet measured. |
 | The water jacket overheats with a warm buffer | The heat source never raises the buffer while the fire burns: it only lowers the heat pump's target. |
@@ -689,6 +698,7 @@ All based on what can be measured: air temperature and valve state.
 | A reload or a restart leaves the heat pump in heat mode | Owner decision, 2026-12-09: it switched to its weather curve and back within a minute on every change of the shared settings. Its last water temperature never exceeds the highest allowed one, so it is safe to stay. |
 | The highest water temperature is 40 °C, up from 38 °C | Owner decision, 2026-12-09. The setting in the shared settings still decides, and stays 38 °C unless set. The heat pump's gateway and its own heating water limit must allow it too. |
 | Longer heat pump cycles, as a switch of their own that yields to the rooms | Owner decision, 2026-12-21, after a week of 100 starts a day at a COP under 3. Until then the integration did nothing for the COP alone. It is in the integration rather than in the heat pump's gateway, so that everything stops with one switch and the rooms can have their say. |
+| The heat pump's runs learn how much to warm the buffer | Owner request, 2026-12-23: the COP was good after long rests and poor in between. The cause was runs of 4.7 minutes, so their length is what is learned from. |
 | The heat pump's cycles are measured, and compared only at the same outdoor temperature | Owner request, 2026-12-21: metrics that show what the change does to the COP, on a technical tab of the page. |
 | A circuit's setpoint and switch may be one thermostat entity, switched between heat and off | Owner decision, 2026-12-03: the TECH gateway shows each circuit as a thermostat, and keeping a number and a switch beside it only for the integration would duplicate them. Room thermostats keep the setpoint-only rule. |
 | Nothing critical depends on a cloud service | eModul and SmartThings, like AccuWeather, may stop for hours. Every value written must be safe to stay. |

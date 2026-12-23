@@ -195,6 +195,7 @@ class HouseCoordinator(DataUpdateCoordinator[HouseData]):
             margin_lower_s=stored.get("margin_lower_s", 0.0),
             margin_rules=stored.get("margin_rules"),
             resting=stored.get("resting", False),
+            swing=stored.get("swing"),
         )
         self.log = HeatPumpLog(await self._log_store.async_load())
 
@@ -240,6 +241,7 @@ class HouseCoordinator(DataUpdateCoordinator[HouseData]):
             "reading_history": self.reading_history,
             "longer_cycles": self.settings.longer_cycles,
             "band": self.settings.cycle_band,
+            "swing": self.runner.swing,
             "current": self.log.current,
             "today": self.log.today,
             "days": self.log.days,
@@ -309,7 +311,7 @@ class HouseCoordinator(DataUpdateCoordinator[HouseData]):
             buffer_top = step.buffer_top
             LOGGER.debug(
                 "heat source: mode=%s status=%s need=%s margin=%s target=%s pump=%s/%s water=%s buffer=%s "
-                "hot_water=%s defrost=%s disturbed=%s fire=%s compressor=%s resting=%s commands=%d",
+                "hot_water=%s defrost=%s disturbed=%s fire=%s compressor=%s resting=%s lifting=%s swing=%s commands=%d",
                 step.mode.value,
                 step.status.value,
                 step.need,
@@ -325,6 +327,8 @@ class HouseCoordinator(DataUpdateCoordinator[HouseData]):
                 fire,
                 compressor,
                 step.resting,
+                step.lifting,
+                step.swing,
                 len(step.commands),
             )
             for command in step.commands:

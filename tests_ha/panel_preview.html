@@ -83,7 +83,7 @@
   };
   const sourceState = (key) => {
     const base = { last_updated: String(Date.now()), attributes: {} };
-    if (key === "heat_pump_target") return { ...base, state: String(SOURCE.target), attributes: { need: SOURCE.need, margin: SOURCE.margin, buffer_top: SOURCE.buffer, hot_water: SOURCE.hotWater, defrost: SOURCE.defrost, disturbed: SOURCE.disturbed, heat_pump_water: SOURCE.water, full_target: 36.1, resting: SOURCE.resting, compressor: SOURCE.compressor } };
+    if (key === "heat_pump_target") return { ...base, state: String(SOURCE.target), attributes: { need: SOURCE.need, margin: SOURCE.margin, buffer_top: SOURCE.buffer, hot_water: SOURCE.hotWater, defrost: SOURCE.defrost, disturbed: SOURCE.disturbed, heat_pump_water: SOURCE.water, full_target: 36.1, resting: SOURCE.resting, lifting: false, compressor: SOURCE.compressor } };
     if (key === "fire") return { ...base, state: SOURCE.fire, attributes: { jacket_temperature: SOURCE.jacket, pump: true } };
     if (key === "control" || key === "away" || key === "longer_cycles") return { ...base, state: SOURCE[key] };
     if (key === "heat_source_problem") return { ...base, state: SOURCE.problem ? "on" : "off", attributes: { reasons: [] } };
@@ -127,7 +127,7 @@
     const side = (hours, starts, run, cop) => ({ hours, starts, starts_per_day: (starts / hours) * 24, run_mean_min: run, cop });
     const day = (date, outdoor, starts, run, cop, longer) => ({ date, outdoor_mean: outdoor, starts, run_mean_min: run, cop, electricity_kwh: 19.4, heat_kwh: 19.4 * cop, hot_water_cop: 2.31, hot_water_electricity_kwh: 4.2, longer_pct: longer, rests: longer ? 14 : 0, given_up: longer ? 2 : 0 });
     return {
-      available: true, energy: true, reading_history: false, longer_cycles: SOURCE.longer_cycles === "on", band: 5,
+      available: true, energy: true, reading_history: false, longer_cycles: SOURCE.longer_cycles === "on", band: 5, swing: 4.5,
       current: { start: now - 3200, run_min: 38.4, pause_min: 14.9 },
       today: day("2026-01-14", 6.8, 9, 41, 3.31, 62),
       days: [day("2026-01-09", -4.1, 12, 96, 2.51, 0), day("2026-01-10", 1.2, 48, 21, 2.74, 0), day("2026-01-11", 4.4, 83, 6, 2.83, 0), day("2026-01-12", 7.1, 117, 4.7, 2.79, 0), day("2026-01-13", 8.3, 64, 18, 3.02, 45)],

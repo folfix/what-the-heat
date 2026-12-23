@@ -2,6 +2,16 @@
 
 Each version is also a GitHub release with the same notes, which Home Assistant shows when it offers the update.
 
+## 0.25.0
+
+- **Longer cycles now make the runs longer too, and learn how much.** The measurements since 3 December show what decides the COP: at the same weather and water, a run of 14 to 45 minutes makes about 25% more heat from the same electricity than one of 5 minutes. Until now only the rests were longer. When the buffer was still warm, the heat pump still stopped after its shortest run. Now each run warms the water by a few kelvin before it stops, and the integration learns how many from the runs themselves: more after a run under 15 minutes, less after one over 35 minutes.
+- **A room short of heat no longer brings the short runs back.** The rests used to be given up then, 29 times on the morning of 23 December. Now the heat pump still rests, but only until its water falls to what the circuits need, never below it. The rooms still come first.
+- **Hot water no longer ends a rest.** After it the heat pump started once for nothing, for under 5 minutes, although the buffer was warm.
+- **The water can now be warmer than the circuits need** while the heat pump runs, by up to 6 K and never above your highest water temperature. The mixing valves keep the floors at their own temperature.
+- On the Heat pump tab, the comparison of the COP starts again for longer cycles, because the old rules say nothing about the new ones. A verdict needs 6 hours at one outdoor temperature. The days and the heat pump's own control stay.
+- The tab shows how much a run warms the water, and the heat pump's water temperature sensor has it as `learned_swing`.
+- In simulation, with a room behind in mild weather, longer cycles now save 18% of the electricity instead of 12%. The real saving is what the tab will measure.
+
 ## 0.24.4
 
 - **No more false alarms from a circuit that is switched off.** The TECH i-3 gives no supply temperature for a circuit that is off, so 0.24.3 reported missing readings whenever a circuit stayed off for more than 10 minutes. The supply sensor and the valve opening now count only while the circuit runs. A gateway that drops off the network is still reported at any time, and so is a sensor that gives nothing for 10 minutes while the circuit runs.

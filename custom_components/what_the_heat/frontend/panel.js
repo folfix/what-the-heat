@@ -945,7 +945,7 @@
 
     _pumpNow(source, data) {
       const target = this._state(source, "heat_pump_target") || { attributes: {} };
-      const { full_target: full, resting, compressor, hot_water: hotWater, defrost, heat_pump_water: water } = target.attributes;
+      const { full_target: full, resting, lifting, compressor, hot_water: hotWater, defrost, heat_pump_water: water } = target.attributes;
       const asked = this._number(source, "heat_pump_target", 1);
       const on = (this._state(source, "longer_cycles") || {}).state === "on";
       const chip = hotWater ? ["fire", "Heating hot water"] : defrost ? ["warn", "Defrosting"] : compressor ? ["heating", "Running"] : resting ? ["", "Resting"] : ["", "Standing still"];
@@ -953,8 +953,8 @@
       const minutes = (value) => (value == null ? "–" : `${this._format(value, value < 10 ? 1 : 0)} min`);
       const current = data.current;
       const items = [
-        this._figure(asked === null ? "–" : `${asked} °C`, resting ? "Asked during the rest: it starts below this" : "Asked of the heat pump"),
-        resting && full != null ? this._figure(`${this._format(full, 1)} °C`, "Asked again once it runs") : "",
+        this._figure(asked === null ? "–" : `${asked} °C`, resting ? "Asked during the rest: it starts below this" : lifting ? "Asked for now, to warm the buffer" : "Asked of the heat pump"),
+        (resting || lifting) && full != null ? this._figure(`${this._format(full, 1)} °C`, "What the circuits need, with the margin") : "",
         water != null ? this._figure(`${this._format(water, 1)} °C`, "Its water now") : "",
         current ? this._figure(minutes(current.run_min), compressor ? "This run so far" : "Last run") : "",
         current && !compressor ? this._figure(minutes(current.pause_min), "Standing still since") : "",
@@ -966,10 +966,10 @@
         data.energy ? this._figure(today.electricity_kwh == null ? "–" : `${this._format(today.electricity_kwh, 1)} kWh`, "Electricity, heating") : "",
         data.energy ? this._figure(today.hot_water_electricity_kwh == null ? "–" : `${this._format(today.hot_water_electricity_kwh, 1)} kWh`, "Electricity, hot water") : "",
         on ? this._figure(today.rests ?? "–", "Rests") : "",
-        on ? this._figure(today.given_up ?? "–", "Rests given up for the rooms") : "",
+        on ? this._figure(today.given_up ?? "–", "Rests kept short for the rooms") : "",
       ];
       const note = on
-        ? `After each run the heat pump rests until its water is ${this._format(data.band, data.band % 1 ? 1 : 0)} K below what the circuits need. A rest is given up when a room or a circuit is short of heat.`
+        ? `After each run the heat pump rests until its water is ${this._format(data.band, data.band % 1 ? 1 : 0)} K below what the circuits need, or only down to what they need while a room or a circuit is short of heat. ${data.swing == null ? "" : `Each run then warms the water by at least ${this._format(data.swing, 1)} K. It learns this from how long the runs last.`}`
         : "The heat pump starts again as soon as its water falls below the target, as it does on its own.";
       return `
         <section class="card source" aria-label="Longer cycles">

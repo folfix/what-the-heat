@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import math
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from custom_components.what_the_heat.core.circuit import CircuitConfig, CircuitRunner, RoomDemand
 from custom_components.what_the_heat.core.heat_source import (
@@ -41,9 +41,13 @@ HOUSE_SCALE = 0.85
 BANDS: tuple[float | None, ...] = (None, 3.0, 4.0, 5.0, 6.0)
 WEATHERS: dict[str, dict] = {
     "mild, 8 °C": {"outdoor_mean": 8.0, "outdoor_swing": 2.0},
+    "changing, 4 °C": {"outdoor_mean": 4.0, "outdoor_swing": 6.0},
     "cool, 2 °C": {"outdoor_mean": 2.0, "outdoor_swing": 3.0},
     "frost, -8 °C": {"outdoor_mean": -8.0, "outdoor_swing": 3.0},
 }
+# The heat pump heats hot water at these hours of the day for this long, and does not heat the buffer.
+HOT_WATER_HOURS = (3.0, 10.0, 16.0, 21.0)
+HOT_WATER_S = 30 * 60.0
 WATER_HEAT = 4186.0  # J per litre and kelvin
 
 
@@ -106,6 +110,11 @@ class HeatPump:
     """Makes at least its lowest output while it runs, and starts and stops by its own rules."""
 
     FLOW = 23.6
+    # Its water pump goes on this long after a stop, and then runs for a moment this often, to
+    # see how warm the water coming back is. The compressor starts at the end of such a moment.
+    AFTER_RUN_S = 216.0
+    LOOK_EVERY_S = 420.0
+    LOOK_S = 60.0
     HERTZ = (20.0, 28.0, 40.0, 52.0, 70.0)
 
     def __init__(self, target: float) -> None:
@@ -113,22 +122,35 @@ class HeatPump:
         self.running = False
         self.supply = self.back = target
         self.power_kw = 0.0
+        self.flow = self.FLOW
         self.starts = 0
         self.runs: list[float] = []
         self._state_s = 0.0
 
-    def step(self, dt_s: float, back: float, outdoor: float) -> None:
-        """Advance by dt_s with this water coming back from the buffer."""
+    def step(self, dt_s: float, back: float, outdoor: float, hot_water: bool = False) -> None:
+        """Advance by dt_s with this water coming back from the buffer, or while heating hot water."""
         self.back = back
         self._state_s += dt_s
+        if hot_water:
+            # What it makes and uses for hot water is left out. Afterwards it stands still for a while.
+            if self.running:
+                self.runs.append(self._state_s / 60.0)
+            self.running, self._state_s = False, 0.0
+            self.supply, self.power_kw, self.flow = back, 0.0, 0.0
+            return
         if not self.running:
-            self.supply = back
-            self.power_kw = 0.12
-            if self._state_s >= 216.0 and back < self.target - 0.1:
+            since = (self._state_s - self.AFTER_RUN_S) % self.LOOK_EVERY_S
+            looked = self._state_s >= self.AFTER_RUN_S and since < dt_s
+            self.flow = self.FLOW if self._state_s <= self.AFTER_RUN_S or since >= self.LOOK_EVERY_S - self.LOOK_S else 0.0
+            self.power_kw = 0.12 if self.flow else 0.015
+            if self.flow or looked:
+                self.supply = back
+            if looked and back < self.target - 0.1:
                 self.running = True
                 self._state_s = 0.0
                 self.starts += 1
             return
+        self.flow = self.FLOW
         heat_scale = 1.0 + 0.02 * (outdoor - 8.0)
         hertz = 38.0 if self._state_s < 200 else _between(self.target - self.supply, (0.0, 2.0, 5.0, 8.0, 12.0), self.HERTZ)
         heat = _between(hertz, self.HERTZ, (3.8, 5.0, 6.0, 7.2, 9.5)) * heat_scale
@@ -167,13 +189,17 @@ class Outcome:
     writes_per_day: float
 
 
-def _room(label: str) -> dict:
+def _room(label: str, scale: float = HOUSE_SCALE, floors: float = 1.0) -> dict:
     parameters, ground = ROOMS[label]
+    parameters = parameters.scaled(scale)
+    parameters = replace(
+        parameters, water_to_floor=parameters.water_to_floor * floors, floor_to_air=parameters.floor_to_air * floors
+    )
     thermostat = Thermostat(setpoint=TARGET)
     config = RunnerConfig(zone=ZoneConfig(target=TARGET), watchdog=WatchdogConfig(differential=thermostat.differential))
     return {
         "ground": ground,
-        "room": Room(parameters.scaled(HOUSE_SCALE), air=TARGET, floor=TARGET + 3.0, wall=TARGET - 1.0),
+        "room": Room(parameters, air=TARGET, floor=TARGET + 3.0, wall=TARGET - 1.0),
         "thermostat": thermostat,
         "actuator": Actuator(),
         "runner": ZoneRunner(config, Mode.ACTIVE, integral=40.0),
@@ -182,19 +208,34 @@ def _room(label: str) -> dict:
     }
 
 
-def run(weather: dict, band: float | None, days: float = DAYS, settle_days: float = SETTLE_DAYS) -> Outcome:
-    """Run the house with the heat pump's own control, or with longer cycles of this band."""
+def run(
+    weather: dict,
+    band: float | None,
+    days: float = DAYS,
+    settle_days: float = SETTLE_DAYS,
+    swing: float | None = None,
+    runner: type[HeatSourceRunner] = HeatSourceRunner,
+    scale: float = HOUSE_SCALE,
+    floors: float = 1.0,
+    behind_hours: tuple[float, float] = (0.0, 0.0),
+) -> Outcome:
+    """Run the house with the heat pump's own control, or with longer cycles of this band.
+
+    With a `swing` the learning starts from it. `floors` scales how easily the floors take heat, so
+    that more of it needs cooler water, and between the `behind_hours` a room says it falls behind.
+    """
     environment = Environment(**weather)
     circuits = [
         {
-            "rooms": [_room(label) for label in group],
+            "rooms": [_room(label, scale, floors) for label in group],
             "runner": CircuitRunner(CircuitConfig(min_setpoint=25.0, max_setpoint=38.0), Mode.ACTIVE),
             "setpoint": 32.0,
             "supply": 32.0,
         }
         for group in CIRCUITS
     ]
-    source = HeatSourceRunner(HeatSourceConfig(max_water=40.0, cycle_band=band or 5.0), Mode.ACTIVE, margin=1.0, margin_rules=2)
+    config = HeatSourceConfig(max_water=40.0, cycle_band=5.0 if band is None else band, **({} if swing is None else {"cycle_swing": swing}))
+    source = runner(config, Mode.ACTIVE, margin=1.0, margin_rules=2)
     buffer = Buffer(34.0)
     pump = HeatPump(34.0)
     needs: list[CircuitNeed] = []
@@ -205,10 +246,17 @@ def run(weather: dict, band: float | None, days: float = DAYS, settle_days: floa
     starts = writes = runs = 0
     step = None
 
+    def tapped(now_s: float) -> bool:
+        since = (now_s % DAY_S) / 3600.0
+        return any(hour * 3600.0 <= since * 3600.0 < hour * 3600.0 + HOT_WATER_S for hour in HOT_WATER_HOURS)
+
     def control(now_s: float) -> None:
         nonlocal step
-        reading = HeatPumpReading("heat", pump.target, ("heat", "auto"), 25.0, 55.0, pump.supply)
-        step = source.step(now_s, needs, reading, buffer.layers[0], False, None, False, pump.running, band is not None)
+        away = tapped(now_s)
+        reading = HeatPumpReading("heat", pump.target, ("heat", "auto"), 25.0, 55.0, 55.0 if away else pump.supply)
+        step = source.step(
+            now_s, needs, reading, buffer.layers[0], away, None, False, away or pump.running, band is not None
+        )
         for command in step.commands:
             if command.kind is HeatSourceCommandKind.SET_TEMPERATURE:
                 pump.target = command.temperature
@@ -241,11 +289,14 @@ def run(weather: dict, band: float | None, days: float = DAYS, settle_days: floa
                 decision = room_step.decision
                 if decision.temperature is not None:
                     demands.append(RoomDemand("room", decision.duty, TARGET - decision.temperature))
-            circuit_step = circuit["runner"].step(now_s, demands, circuit["supply"], circuit["setpoint"])
+            circuit_step = circuit["runner"].step(
+                now_s, demands, circuit["supply"], circuit["setpoint"], disturbed=step is not None and step.disturbed
+            )
             if circuit_step.command is not None:
                 circuit["setpoint"] = circuit_step.command
             circuit["water"] = circuit_step.water if circuit_step.water is not None else circuit["supply"]
-            needs.append(CircuitNeed(circuit_step.need, circuit_step.below, True, circuit_step.wants_more))
+            behind = behind_hours[0] <= (now_s % DAY_S) / 3600.0 < behind_hours[1]
+            needs.append(CircuitNeed(circuit_step.need, circuit_step.below, True, circuit_step.wants_more or behind))
             aim = min(circuit["setpoint"], available)
             circuit["supply"] += (aim - circuit["supply"]) * (1.0 - math.exp(-STEP_S / 120.0))
             for item in circuit["rooms"]:
@@ -264,15 +315,16 @@ def run(weather: dict, band: float | None, days: float = DAYS, settle_days: floa
         control(now_s)
         for part in range(int(STEP_S / INNER_S)):
             was = pump.running
-            pump.step(INNER_S, buffer.layers[buffer.return_port], outdoor)
+            away = tapped(now_s + part * INNER_S)
+            pump.step(INNER_S, buffer.layers[buffer.return_port], outdoor, away)
             if pump.running is not was:
                 # The integration reads the heat pump at once when its compressor starts or stops.
                 control(now_s + (part + 1) * INNER_S - 0.5)
-            buffer.step(INNER_S, pump.FLOW, pump.supply, draw, back_heat / draw if draw else 0.0)
+            buffer.step(INNER_S, pump.flow, pump.supply, draw, back_heat / draw if draw else 0.0)
             if measuring:
                 inner += 1
                 electricity += pump.power_kw * INNER_S / 3600.0
-                heat += pump.FLOW / 60.0 * WATER_HEAT * (pump.supply - pump.back) / 1000.0 * INNER_S / 3600.0
+                heat += pump.flow / 60.0 * WATER_HEAT * max(0.0, pump.supply - pump.back) / 1000.0 * INNER_S / 3600.0
                 draw_sum += buffer.layers[buffer.draw_port]
                 draw_low = min(draw_low, buffer.layers[buffer.draw_port])
         if measuring:
@@ -298,21 +350,25 @@ def run(weather: dict, band: float | None, days: float = DAYS, settle_days: floa
     )
 
 
-def _job(job: tuple[str, float | None]) -> Outcome:
-    return run(WEATHERS[job[0]], job[1])
+# The house as it is, and with floors that need cooler water, where a room falls behind for eight hours a day.
+HOUSES: dict[str, dict] = {"": {}, "behind": {"scale": 0.7, "floors": 2.0, "behind_hours": (2.0, 10.0)}}
+
+
+def _job(job: tuple[str, str, float | None]) -> Outcome:
+    return run(WEATHERS[job[0]], job[2], **HOUSES[job[1]])
 
 
 def main() -> None:
     """Print one table: every weather with the heat pump's own control and with each band."""
-    jobs = [(weather, band) for weather in WEATHERS for band in BANDS]
+    jobs = [(weather, house, band) for weather in WEATHERS for house in HOUSES for band in BANDS]
     with ProcessPoolExecutor(max_workers=8) as pool:
         outcomes = dict(zip(jobs, pool.map(_job, jobs)))
-    print(f"{'weather':<14} {'band':>5} {'in band':>8} {'rms':>6} {'low':>6} {'starts':>7} {'run':>6} {'heat':>6} "
+    print(f"{'weather':<22} {'band':>5} {'in band':>8} {'rms':>6} {'low':>6} {'starts':>7} {'run':>6} {'heat':>6} "
           f"{'el.':>6} {'COP':>5} {'saved':>6} {'target':>7} {'draw':>6} {'lowest':>7} {'margin':>7} {'wr/d':>5}")
-    for (weather, band), o in outcomes.items():
-        own = outcomes[weather, None]
+    for (weather, house, band), o in outcomes.items():
+        own = outcomes[weather, house, None]
         print(
-            f"{weather:<14} {'own' if band is None else f'{band:.0f} K':>5} {o.within_band_pct:>7.1f}% {o.rms:>6.3f} {o.low:>6.2f} "
+            f"{f'{weather} {house}':<22} {'own' if band is None else f'{band:.0f} K':>5} {o.within_band_pct:>7.1f}% {o.rms:>6.3f} {o.low:>6.2f} "
             f"{o.starts_per_day:>7.0f} {o.run_median_min:>5.0f}m {o.heat_kwh_day:>6.1f} {o.electricity_kwh_day:>6.2f} {o.cop:>5.2f} "
             f"{(1 - o.electricity_kwh_day / own.electricity_kwh_day) * 100:>5.1f}% {o.target:>7.1f} {o.draw_mean:>6.1f} "
             f"{o.draw_low:>7.1f} {o.margin:>7.1f} {o.writes_per_day:>5.0f}"

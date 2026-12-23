@@ -135,6 +135,26 @@ async def test_the_band_and_the_switch_are_kept(hass: HomeAssistant, pump: Pump)
     assert hass.states.get(STATUS).state == "resting"
 
 
+async def test_a_run_warms_the_buffer_and_teaches_the_next_one(hass: HomeAssistant, pump: Pump) -> None:
+    settings = await add_settings(hass, **ENTITIES)
+    await add_circuit(hass, [])
+    await switch(hass, True)
+    # The buffer is still warm when the heat pump starts, so on its own it would stop at once.
+    await pump.minutes(settings, 3, 0, 33.9)
+    await pump.minutes(settings, 4, 30, 35.8)
+    target = hass.states.get(TARGET)
+    assert pump.calls["temperature"][-1].data["temperature"] == pytest.approx(37.9)
+    assert (target.attributes["full_target"], target.attributes["lifting"]) == (35.0, True)
+    assert target.attributes["learned_swing"] == 4.0
+    # That run was short, so the next one is to warm the water by more.
+    await pump.minutes(settings, 2, 0, 34.0)
+    assert hass.states.get(TARGET).attributes["learned_swing"] == 5.0
+    assert await hass.config_entries.async_reload(settings.entry_id)
+    await hass.async_block_till_done()
+    await pump.minutes(settings, 1, 0, 34.0)
+    assert hass.states.get(TARGET).attributes["learned_swing"] == 5.0
+
+
 async def test_the_sensors_show_the_cycles(hass: HomeAssistant, pump: Pump) -> None:
     settings = await add_settings(hass, **ENTITIES)
     await add_circuit(hass, [])

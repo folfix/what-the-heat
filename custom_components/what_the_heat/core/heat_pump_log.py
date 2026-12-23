@@ -22,6 +22,9 @@ SAMPLES_S = 24 * 3600.0
 MAX_GAP_S = 10 * 60.0
 # The buffer needs this long to forget the other kind of control after a change.
 SETTLE_S = 3600.0
+# The rules longer cycles worked by. What was measured with other rules says nothing about these,
+# so its totals leave the comparison. The days keep it.
+LONGER_RULES = 2
 # A comparison needs this many hours of both kinds at one outdoor temperature.
 MIN_COMPARE_H = 6.0
 
@@ -41,7 +44,7 @@ class PumpMinute:
     water: float | None = None
     longer: bool = False  # longer cycles are in force
     resting: bool = False
-    given_up: bool = False  # a rest was given up just now, because the rooms needed heat
+    given_up: bool = False  # a rest was just kept short, because the rooms needed heat
     # False while the fire does the work, no circuit runs or the heat pump is handed back.
     counted: bool = True
 
@@ -165,7 +168,12 @@ class HeatPumpLog:
         self._rows: list[dict] = list(stored.get("rows") or [])
         day = stored.get("day")
         self._day = _Day(**_known(_Day, day)) if day else None
-        self._totals = {key: _Sums(**_known(_Sums, value)) for key, value in (stored.get("totals") or {}).items()}
+        same_rules = stored.get("longer_rules") == LONGER_RULES
+        self._totals = {
+            key: _Sums(**_known(_Sums, value))
+            for key, value in (stored.get("totals") or {}).items()
+            if same_rules or not key.startswith("longer|")
+        }
         self._cycles: list[dict] = list(stored.get("cycles") or [])
         self._samples: list[list] = list(stored.get("samples") or [])
         self._cycle: _Cycle | None = None
@@ -184,6 +192,7 @@ class HeatPumpLog:
             "cycles": list(self._cycles),
             "samples": list(self._samples),
             "longer": self._longer,
+            "longer_rules": LONGER_RULES,
             **({"longer_since": self._longer_since_s} if math.isfinite(self._longer_since_s) else {}),
         }
 

@@ -87,6 +87,8 @@ class HeatSourceConfig:
     max_step_s: float = 5 * 60.0
     # How far the heat pump's water may cool during a rest, while longer cycles are on.
     cycle_band: float = 5.0
+    # How much a run warms the water, before anything has been learned.
+    cycle_swing: float = 4.0
 
     def fallback_mode(self, hvac_modes: tuple[str, ...]) -> str | None:
         """Return the heat pump's own mode among those it offers, the first name while they are unknown,
@@ -166,9 +168,12 @@ class HeatSourceStep:
     reference: float | None = None
     buffer_top: float | None = None  # corrected
     buffer_correction: float = 0.0
-    # The target without a rest. During one, `target` is lower by the band.
+    # What the circuits need, with the margin. `target` is lower during a rest, and higher
+    # while a run warms the buffer.
     full_target: float | None = None
     resting: bool = False
+    lifting: bool = False
+    swing: float = 0.0  # how much a run warms the water, as learned so far
     cycle_event: CycleEvent | None = None
 
 
@@ -193,9 +198,11 @@ class HeatSourceRunner:
         margin_lower_s: float = 0.0,
         margin_rules: int | None = None,
         resting: bool = False,
+        swing: float | None = None,
     ) -> None:
         self._config = config or HeatSourceConfig()
-        self._cycles = CycleKeeper(CycleConfig(band=self._config.cycle_band), resting)
+        cycles = CycleConfig(band=self._config.cycle_band, swing=self._config.cycle_swing)
+        self._cycles = CycleKeeper(cycles, resting, swing)
         # A new start value replaces what was learned from the old one.
         fresh_start = (
             buffer_learned is None or buffer_start is None or abs(buffer_start - self._config.buffer_offset) > 1e-9
@@ -236,6 +243,11 @@ class HeatSourceRunner:
     def config(self) -> HeatSourceConfig:
         """Return the settings."""
         return self._config
+
+    @property
+    def swing(self) -> float:
+        """Return how much a run of the heat pump warms its water with longer cycles, as learned so far."""
+        return self._cycles.swing
 
     @property
     def _acting(self) -> Mode:
@@ -279,6 +291,7 @@ class HeatSourceRunner:
             "buffer_learned": self._buffer_learned,
             "buffer_start": self._config.buffer_offset,
             "resting": self._cycles.resting,
+            "swing": self._cycles.swing,
         }
 
     def step(
@@ -345,24 +358,26 @@ class HeatSourceRunner:
             and reading.hvac_mode == config.control_mode
             and not handed_back
             and not self._fire_hold
-            and not away
         )
         needed = short or any(circuit.wants_more for circuit in circuits)
         cycle_event = None
         # Right after a start the circuits and the heat pump may not be there yet: a rest waits for them.
         # It also goes on while every circuit is off, so that a buffer still warm is used first afterwards.
         if not waiting and reading.hvac_mode is not None:
-            cycle_event = self._cycles.step(step_s, compressor, reading.current, heating_target, may_rest, needed)
+            cycle_event = self._cycles.step(step_s, compressor, reading.current, heating_target, may_rest, needed, away, high)
         resting = self._cycles.resting and not idle
+        lifting = self._cycles.lifting and not idle and not away
         if full_target is not None and not handed_back:
-            if self._acting is Mode.ACTIVE and not disturbed and not self._fire_hold and not idle and not resting:
+            # In a deep rest the water is below the need on purpose, which says nothing about the margin.
+            deep = resting and not self._cycles.shallow
+            if self._acting is Mode.ACTIVE and not disturbed and not self._fire_hold and not idle and not deep:
                 delivering = reading.current is None or reading.current >= full_target - config.delivery_tolerance
                 self._learn_margin(short, full_target >= high - _TOLERANCE, delivering, step_s)
-            if resting:
-                target = self._clamp(full_target - self._cycles.config.band, low, high)
+            if resting or lifting:
+                target = self._clamp(full_target + self._cycles.offset, low, high)
 
         # During a rest the heat pump's water is only what comes back from the buffer.
-        steady_target = None if resting else full_target
+        steady_target = None if resting else target
         reference = self._reference(step_s, reading, steady_target, disturbed, bool(fire), idle, handed_back)
         if reference is not None and raw_buffer is not None and step_s > 0:
             weight = min(1.0, step_s / config.buffer_learn_time_s)
@@ -402,6 +417,8 @@ class HeatSourceRunner:
             self._buffer_learned,
             full_target,
             resting,
+            lifting and target is not None,
+            self._cycles.swing,
             cycle_event,
         )
 
